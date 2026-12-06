@@ -4,9 +4,9 @@
 把 arXiv 检索、Semantic Scholar 引用数据、PDF 入库、多论文对比问答、文献关系图谱整合在一个页面里，
 覆盖「找论文 → 读论文 → 问论文 → 记笔记」的完整科研流程。
 
-> 仓库原名「AI 深度研读助手 v5（DeepSeek Kernel）」；详细目录规范、命名约定与完整文件树见 [docs/README.md](docs/README.md)。
+> 项目曾用名「AI 深度研读助手 v5（DeepSeek Kernel）」，仓库曾用名 `AI-v5-DeepSeek-Kernel-`；详细目录规范、命名约定与完整文件树见 [docs/README.md](docs/README.md)。
 
-[![CI](https://github.com/maxskygg-lab/AI-v5-DeepSeek-Kernel-/actions/workflows/ci.yml/badge.svg)](https://github.com/maxskygg-lab/AI-v5-DeepSeek-Kernel-/actions/workflows/ci.yml)
+[![CI](https://github.com/maxskygg-lab/AI-In-depth-Study-Assistant/actions/workflows/ci.yml/badge.svg)](https://github.com/maxskygg-lab/AI-In-depth-Study-Assistant/actions/workflows/ci.yml)
 
 **在线体验**：<https://znxrlnv5dlnfxrhmvhhqhe.streamlit.app/>
 
@@ -68,7 +68,7 @@
 ## 项目结构
 
 ```text
-AI-v5-DeepSeek-Kernel-/
+AI-In-depth-Study-Assistant/
 ├── app.py                  # Streamlit 主入口（初始化与路由）
 ├── services/               # 业务服务层（配置、向量库、主题、清单、笔记、PDF、检索、上下文、LLM）
 ├── ui/                     # 页面层（布局、侧边栏、三个 Tab、图谱）

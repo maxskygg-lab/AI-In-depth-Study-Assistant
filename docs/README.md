@@ -21,7 +21,7 @@
 ## 完整项目结构
 
 ```text
-AI-v5-DeepSeek-Kernel-/
+AI-In-depth-Study-Assistant/
 ├── app.py                          # Streamlit 主入口（初始化 + 路由）
 ├── services/                       # 业务服务层（不依赖页面渲染）
 │   ├── config.py                   # Secrets / 环境变量读取
