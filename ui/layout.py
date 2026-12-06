@@ -69,6 +69,6 @@ _CSS = """
 
 
 def setup_page():
-    st.set_page_config(page_title="AI 深度研读助手", layout="wide", page_icon="🎓")
+    st.set_page_config(page_title="学术文献研读智能体", layout="wide", page_icon="🎓")
     st.markdown(_CSS, unsafe_allow_html=True)
-    st.title("📖 AI 深度研读助手 v5 (DeepSeek Kernel)")
+    st.title("📖 学术文献研读智能体")

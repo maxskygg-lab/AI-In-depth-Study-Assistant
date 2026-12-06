@@ -7,6 +7,7 @@
 | 路径 | 用途 |
 |------|------|
 | `ROADMAP.md` | 后续发展方向、待优化点、里程碑与验收标准 |
+| `assets/` | 根目录 `README.md` 引用的界面截图 |
 | `optimization-report/` | 课程汇报用「项目优化专项报告」（网页版 + Word 版 + 生成脚本） |
 
 ## 存放规则
@@ -26,9 +27,12 @@ AI-v5-DeepSeek-Kernel-/
 │   ├── config.py                   # Secrets / 环境变量读取
 │   ├── embeddings.py               # Embedding 与 Cross-Encoder
 │   ├── vectorstore.py              # namespace、云端恢复、旧数据迁移
+│   ├── topics.py                   # 主题注册表、云端发现
+│   ├── manifests.py                # 页级清单云端持久化
 │   ├── notes.py                    # 笔记云端持久化
-│   ├── pdf.py                      # PDF 下载、解析与入库
+│   ├── pdf.py                      # PDF 下载、解析、页级清单与入库
 │   ├── retrieval.py                # BM25 + Dense + RRF + 重排
+│   ├── context.py                  # 页级证据扩展、资料体检报告
 │   ├── semantic_scholar.py         # Semantic Scholar 请求层
 │   ├── llm.py                      # DeepSeek 调用与打分
 │   ├── log.py                      # 统一日志（LOG_LEVEL 控制级别）
@@ -53,6 +57,7 @@ AI-v5-DeepSeek-Kernel-/
 ├── docs/                           # 过程文档与交付物（不参与运行）
 │   ├── README.md                   # 本文件：文档目录规范 + 全项目结构说明
 │   ├── ROADMAP.md                  # 后续发展规划与里程碑
+│   ├── assets/                     # 根目录 README 引用的界面截图
 │   └── optimization-report/        # 优化专项报告（网页 / Word / 生成脚本）
 │       ├── README.md
 │       ├── AI学术文献研读助手_优化专项报告.html
