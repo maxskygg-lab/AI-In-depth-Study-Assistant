@@ -52,6 +52,37 @@ def test_hybrid_retrieve_covers_multiple_papers(monkeypatch):
     assert sources == {"paper0", "paper1", "paper2"}
 
 
+def test_tokenize_splits_english_words_and_chinese_bigrams():
+    tokens = retrieval.tokenize("The Transformer uses self-attention 自注意力机制。")
+
+    assert "transformer" in tokens
+    assert "attention" in tokens
+    assert "the" not in tokens
+    assert "自注" in tokens
+    assert "注意" in tokens
+    assert retrieval.tokenize("   ") == []
+
+
+def test_get_bm25_indexes_word_tokens_not_characters(fake_state, monkeypatch):
+    import sys
+    import types
+
+    captured = {}
+
+    class _StubBM25:
+        def __init__(self, corpus):
+            captured["corpus"] = corpus
+
+    # CI 不安装 rank_bm25，用桩对象记录 BM25 实际收到的分词语料
+    monkeypatch.setitem(sys.modules, "rank_bm25", types.SimpleNamespace(BM25Okapi=_StubBM25))
+    docs = [_Doc("robot learning for classroom teaching", "a")]
+
+    retrieval.get_bm25(docs, "cache")
+
+    assert captured["corpus"] == [["robot", "learning", "classroom", "teaching"]]
+    assert fake_state["_bm25_cache"]["cache"][1] is retrieval.get_bm25(docs, "cache")
+
+
 def test_select_representative_chunks_spreads_pages_and_skips_references():
     docs = [
         _Doc(

@@ -9,6 +9,7 @@ from services.notes import (
     retry_unsynced_notes,
     sync_notes_from_cloud,
 )
+from ui.layout import confirm_destructive
 
 logger = get_logger("ui.notes")
 
@@ -89,7 +90,8 @@ def render_notes_tab():
             st.markdown(note["content"])  # 完整内容，不截断
 
         st.markdown("---")
-        if st.button("🗑️ 清空所有笔记", type="secondary"):
+        allow_clear = confirm_destructive("我确认清空所有主题的全部笔记", "confirm_notes_clear")
+        if st.button("🗑️ 清空所有笔记", type="secondary", disabled=not allow_clear):
             if not clear_notes_in_cloud():
                 st.warning("云端清空失败，已停止本地清空以免数据不一致，请稍后重试。")
             else:

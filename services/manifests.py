@@ -98,6 +98,37 @@ def save_manifest_to_cloud(topic_name, file_name, manifest):
         return False
 
 
+def delete_manifests_for_topic(topic_name):
+    """删除某主题下全部论文的页级清单。成功返回 True，失败返回 False。"""
+    started = time.perf_counter()
+    try:
+        ns = _manifests_namespace()
+        idx = _pinecone_index()
+        vectors = _fetch_vectors(idx, _list_namespace_ids(idx, ns), ns)
+        ids = [
+            str(vid)
+            for vid, v in vectors.items()
+            if (_vector_metadata(v)).get("topic") == topic_name
+        ]
+        if ids:
+            idx.delete(ids=ids, namespace=ns)
+        logger.info(
+            "manifests_deleted topic=%s count=%d elapsed_ms=%.0f",
+            topic_name,
+            len(ids),
+            (time.perf_counter() - started) * 1000,
+        )
+        return True
+    except Exception as e:
+        logger.warning("manifests_delete_failed topic=%s error=%s", topic_name, e)
+        return False
+
+
+def _vector_metadata(vector):
+    md = vector.get("metadata") if isinstance(vector, dict) else getattr(vector, "metadata", None)
+    return dict(md or {})
+
+
 def load_manifests_from_cloud():
     """启动时把云端页级清单合并进 session_state，返回加载数量。失败不阻塞启动。"""
     started = time.perf_counter()

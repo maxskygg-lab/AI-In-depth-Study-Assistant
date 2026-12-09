@@ -13,6 +13,39 @@ from .semantic_scholar import fetch_ss_paper_details_by_title
 logger = get_logger("context")
 
 DIGEST_CHUNKS = 24
+# 提问时带给模型的最近几轮对话（用于追问）；更多轮次会显著增加 token 消耗
+CHAT_HISTORY_MESSAGES = 12
+
+
+def filter_chat_history(messages, topic_name, limit=None, roles=None):
+    """按主题筛选对话记录，切换主题后不再混入其它主题的对话。
+
+    没有记录主题的旧消息归入当前主题；roles 用于只取用户与助手消息。
+    """
+    selected = [
+        m
+        for m in messages
+        if m.get("topic", topic_name) == topic_name
+        and (roles is None or m.get("role") in roles)
+    ]
+    return selected if limit is None else selected[-limit:]
+
+
+def chat_history_for_llm(messages, topic_name):
+    """当前主题最近几轮用户与助手对话，按顺序交给模型，使追问能被理解。"""
+    return [
+        {"role": m["role"], "content": m["content"]}
+        for m in filter_chat_history(
+            messages, topic_name, limit=CHAT_HISTORY_MESSAGES, roles=("user", "assistant")
+        )
+    ]
+
+
+def drop_topic_chat_history(topic_name):
+    """删除或清空主题时，一并移除它的对话记录。"""
+    st.session_state.chat_history = [
+        m for m in st.session_state.chat_history if m.get("topic") != topic_name
+    ]
 
 
 def _page(chunk):

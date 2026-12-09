@@ -12,6 +12,39 @@ def test_namespace_stable_and_topic_scoped(fake_state):
     assert fake_state["wm_workspace_id"] == "default"
 
 
+def test_workspace_is_shared_without_secret_or_login(fake_state):
+    assert vectorstore.workspace_is_shared() is True
+    assert fake_state["wm_workspace_source"] == "fallback"
+
+
+def test_delete_topic_vectors_clears_only_topic_namespace(fake_state, monkeypatch):
+    deleted = []
+
+    class _Index:
+        def delete(self, delete_all=None, namespace=None, **kwargs):
+            deleted.append((delete_all, namespace))
+
+    monkeypatch.setattr(vectorstore, "PINECONE_API_KEY", "key")
+    monkeypatch.setattr(vectorstore, "_pinecone_index", lambda: _Index())
+
+    assert vectorstore.delete_topic_vectors("topic-a") is True
+    assert vectorstore.delete_topic_vectors("topic-b") is True
+
+    assert [d[0] for d in deleted] == [True, True]
+    assert deleted[0][1] == vectorstore.make_namespace("topic-a")
+    assert deleted[1][1] != deleted[0][1]
+
+
+def test_delete_topic_vectors_reports_failure(fake_state, monkeypatch):
+    def _boom():
+        raise RuntimeError("offline")
+
+    monkeypatch.setattr(vectorstore, "PINECONE_API_KEY", "key")
+    monkeypatch.setattr(vectorstore, "_pinecone_index", _boom)
+
+    assert vectorstore.delete_topic_vectors("topic-a") is False
+
+
 class _FakeIndex:
     def __init__(self):
         self.calls = []

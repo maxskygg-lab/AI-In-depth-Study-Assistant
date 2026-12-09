@@ -83,6 +83,39 @@ def test_load_manifests_from_cloud_restores_session_state(fake_state, monkeypatc
     assert manifest["chunks"] == 5
 
 
+def test_delete_manifests_for_topic_only_removes_that_topic(fake_state, monkeypatch):
+    deleted = []
+
+    class _Index:
+        def delete(self, ids, namespace):
+            deleted.append((list(ids), namespace))
+
+    vectors = {
+        "m1": types.SimpleNamespace(metadata={"type": "paper_manifest", "topic": "t1"}),
+        "m2": types.SimpleNamespace(metadata={"type": "paper_manifest", "topic": "t2"}),
+    }
+    monkeypatch.setattr(manifests, "get_workspace_id", lambda: "ws")
+    monkeypatch.setattr(manifests, "_pinecone_index", lambda: _Index())
+    monkeypatch.setattr(manifests, "_list_namespace_ids", lambda idx, ns: ["m1", "m2"])
+    monkeypatch.setattr(manifests, "_fetch_vectors", lambda idx, ids, ns: vectors)
+
+    assert manifests.delete_manifests_for_topic("t1") is True
+
+    ids, namespace = deleted[0]
+    assert ids == ["m1"]
+    assert namespace.startswith("manifests-")
+
+
+def test_delete_manifests_for_topic_handles_failure(fake_state, monkeypatch):
+    def _boom():
+        raise RuntimeError("offline")
+
+    monkeypatch.setattr(manifests, "get_workspace_id", lambda: "ws")
+    monkeypatch.setattr(manifests, "_pinecone_index", _boom)
+
+    assert manifests.delete_manifests_for_topic("t1") is False
+
+
 def test_save_manifest_to_cloud_handles_failure(fake_state, monkeypatch):
     monkeypatch.setattr(manifests, "get_workspace_id", lambda: "ws")
     monkeypatch.setattr(

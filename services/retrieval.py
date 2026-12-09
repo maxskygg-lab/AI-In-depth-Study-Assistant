@@ -33,6 +33,30 @@ _SECTION_WEIGHTS = (
 )
 
 
+_TOKEN_WORD_RE = re.compile(r"[a-z0-9]+")
+_TOKEN_CJK_RE = re.compile(r"[\u4e00-\u9fff]+")
+# 英文停用词：对相关性几乎没有贡献，却会拉低 BM25 的区分度
+_STOPWORDS = frozenset(
+    "a an the and or of to in on for with by from as at is are was were be been it its this "
+    "that these those we our their can may which what how".split()
+)
+
+
+def tokenize(text):
+    """中英混合切词：英文/数字按词，中文按二元组。
+
+    BM25 必须按词匹配；按单个字符切分会让任意含相同字母的片段都得到相近分数。
+    """
+    text = (text or "").lower()
+    tokens = [word for word in _TOKEN_WORD_RE.findall(text) if word not in _STOPWORDS]
+    for run in _TOKEN_CJK_RE.findall(text):
+        if len(run) == 1:
+            tokens.append(run)
+        else:
+            tokens.extend(run[i : i + 2] for i in range(len(run) - 1))
+    return tokens
+
+
 def _as_int(value, default=0):
     try:
         return int(value or default)
@@ -135,7 +159,7 @@ def get_bm25(target_chunks, cache_key):
         return hit[1]
     from rank_bm25 import BM25Okapi
 
-    bm25 = BM25Okapi([list(c.page_content.lower()) for c in target_chunks])
+    bm25 = BM25Okapi([tokenize(c.page_content) for c in target_chunks])
     store[cache_key] = (sig, bm25)
     return bm25
 
@@ -157,8 +181,9 @@ def hybrid_retrieve(query, target_chunks, db, search_kwargs, cache_key, cross_pa
     """
     started = time.perf_counter()
     bm25 = get_bm25(target_chunks, cache_key)
-    bm25_scores = bm25.get_scores(list(query.lower()))
-    top_bm25_idx = np.argsort(bm25_scores)[::-1][:50]
+    bm25_scores = bm25.get_scores(tokenize(query))
+    # 没有任何词命中的切片得分为 0，不应再经 RRF 获得排名加分
+    top_bm25_idx = [i for i in np.argsort(bm25_scores)[::-1][:50] if bm25_scores[i] > 0]
 
     dense_kwargs = search_kwargs.copy()
     dense_kwargs["k"] = 50

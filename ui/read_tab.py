@@ -7,8 +7,10 @@ import streamlit as st
 
 from services.context import (
     cited_page_coverage,
+    chat_history_for_llm,
     collect_cited_chunks,
     expand_to_pages,
+    filter_chat_history,
     format_digests,
     format_manifest_report,
     get_paper_digests,
@@ -220,8 +222,10 @@ def render_read_tab(user_api_key, ss_api_key):
                         st.error(f"生成失败，请检查网络或日志：{e}")
         st.divider()
 
-    # ── 聊天历史回显 ──
-    if not st.session_state.chat_history:
+    # ── 聊天历史回显（只显示当前主题的对话，切换主题后互不混淆） ──
+    topic_name = st.session_state.active_topic
+    topic_history = filter_chat_history(st.session_state.chat_history, topic_name)
+    if not topic_history:
         # 欢迎引导语
         with st.chat_message("assistant"):
             st.markdown(
@@ -232,7 +236,7 @@ def render_read_tab(user_api_key, ss_api_key):
                     "你可以问我：\n- *这篇论文的核心方法是什么？* (建议选择单篇范围)\n- *对比 Transformer 和 CNN 在这些论文中的观点差异* (建议选择全库范围)"
                 )
 
-    for msg in st.session_state.chat_history:
+    for msg in topic_history:
         with st.chat_message(msg["role"]):
             st.markdown(msg["content"])
 
@@ -243,8 +247,13 @@ def render_read_tab(user_api_key, ss_api_key):
             st.error("请先在左侧上传 PDF 或从检索页下载论文入库！")
             st.stop()
 
+        # 带上当前主题最近几轮对话，使“那第二篇呢？”这类追问能被理解
+        history = chat_history_for_llm(st.session_state.chat_history, topic_name)
+
         # 1. 用户消息上屏
-        st.session_state.chat_history.append({"role": "user", "content": prompt})
+        st.session_state.chat_history.append(
+            {"role": "user", "content": prompt, "topic": topic_name}
+        )
         with st.chat_message("user"):
             st.markdown(prompt)
 
@@ -468,12 +477,10 @@ def render_read_tab(user_api_key, ss_api_key):
                         "" if completeness else f"\n\n### 页码级原文证据：\n{context_text}"
                     )
                     messages = [
-                        {
-                            "role": "system",
-                            "content": f"{sys_prompt}{evidence_block}",
-                        },
-                        {"role": "user", "content": prompt},
+                        {"role": "system", "content": f"{sys_prompt}{evidence_block}"}
                     ]
+                    messages.extend(history)
+                    messages.append({"role": "user", "content": prompt})
 
                     stream = llm.stream(messages)
 
@@ -485,7 +492,7 @@ def render_read_tab(user_api_key, ss_api_key):
                     message_placeholder.markdown(full_response)
 
                 st.session_state.chat_history.append(
-                    {"role": "assistant", "content": full_response}
+                    {"role": "assistant", "content": full_response, "topic": topic_name}
                 )
 
                 st.session_state.pending_note = {

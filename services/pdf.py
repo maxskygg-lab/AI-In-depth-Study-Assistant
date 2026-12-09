@@ -1,5 +1,6 @@
 """PDF 下载、解析与主题入库。"""
 
+import hashlib
 import os
 import tempfile
 import time
@@ -118,6 +119,11 @@ def download_arxiv_pdf_direct(arxiv_id):
     pdf_url = f"https://arxiv.org/pdf/{clean_id}.pdf"
     pdf_path = os.path.join(tempfile.gettempdir(), f"{clean_id}.pdf")
     r = requests.get(pdf_url, timeout=15)
+    # arXiv 出错时会返回 HTML 错误页，不校验就会把错误页当成 PDF 存下来
+    r.raise_for_status()
+    content_type = (r.headers.get("Content-Type") or "").lower()
+    if "pdf" not in content_type and "octet-stream" not in content_type:
+        raise ValueError(f"arXiv 未返回 PDF 文件（Content-Type: {content_type or '未知'}）")
     with open(pdf_path, "wb") as f:
         f.write(r.content)
     logger.debug(
@@ -236,12 +242,63 @@ def split_documents(docs):
     return chunks
 
 
+def file_fingerprint(file_path):
+    """文件内容指纹：同一篇论文即使改了文件名，也能识别出重复入库。"""
+    digest = hashlib.sha256()
+    with open(file_path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()[:16]
+
+
+def find_existing_paper(chunks, file_hash):
+    """按内容指纹查找已入库的同一篇论文，返回其文件名；未找到返回 None。"""
+    if not file_hash:
+        return None
+    for chunk in chunks:
+        if chunk.metadata.get("file_hash") == file_hash:
+            return chunk.metadata.get("source_paper")
+    return None
+
+
+def remove_paper_from_topic(topic_name, file_name):
+    """移除一篇论文的切片：先删云端向量，成功后再更新本地状态。返回是否成功。"""
+    t = st.session_state.topics[topic_name]
+    if t["db"]:
+        try:
+            t["db"].delete(filter={"source_paper": file_name})
+        except Exception as e:
+            logger.warning(
+                "paper_cloud_delete_failed topic=%s file=%s error=%s", topic_name, file_name, e
+            )
+            return False
+    t["chunks"] = [c for c in t["chunks"] if c.metadata.get("source_paper") != file_name]
+    if file_name in t["files"]:
+        t["files"].remove(file_name)
+    logger.info("paper_removed topic=%s file=%s", topic_name, file_name)
+    return True
+
+
 def process_and_add_to_topic(file_path, file_name, api_key, topic_name=None):
     started = time.perf_counter()
     topic_name = topic_name or st.session_state.active_topic
     t = st.session_state.topics[topic_name]
     try:
+        file_hash = file_fingerprint(file_path)
+        duplicate = find_existing_paper(t["chunks"], file_hash)
+        if duplicate:
+            st.info(f"ℹ️ 《{file_name}》与已入库的《{duplicate}》内容相同，已跳过重复入库。")
+            return True
+
+        if not PINECONE_API_KEY:
+            logger.warning("paper_ingest_no_pinecone_key topic=%s file=%s", topic_name, file_name)
+            st.error("🚑 请先在 Streamlit Secrets 中配置 PINECONE_API_KEY")
+            return False
+        os.environ["PINECONE_API_KEY"] = PINECONE_API_KEY
+
         docs = load_pdf_documents(file_path, file_name, topic_name)
+        for doc in docs:
+            doc.metadata["file_hash"] = file_hash
         manifest = build_pdf_manifest(file_path, file_name, docs)
         chunks, dropped = split_documents_with_stats(docs)
         manifest["chunks"] = len(chunks)
@@ -264,6 +321,15 @@ def process_and_add_to_topic(file_path, file_name, api_key, topic_name=None):
                 f"体检结果：共 {manifest['total_pages']} 页，空页 {format_pages(manifest['empty_pages'])}。"
             )
             return False
+
+        if t["db"] is None:
+            safe_namespace = make_namespace(topic_name)
+            t["db"] = get_vectorstore(safe_namespace)
+
+        # 同名论文重新上传：用新内容替换旧切片（旧数据没有内容指纹，靠这一步去重）
+        if file_name in t["files"] and not remove_paper_from_topic(topic_name, file_name):
+            st.error(f"🚫 《{file_name}》旧切片删除失败，已停止入库，请稍后重试。")
+            return False
         t["chunks"].extend(chunks)
 
         if manifest["empty_pages"]:
@@ -274,16 +340,6 @@ def process_and_add_to_topic(file_path, file_name, api_key, topic_name=None):
             )
 
         batch = 10
-        if not PINECONE_API_KEY:
-            logger.warning("paper_ingest_no_pinecone_key topic=%s file=%s", topic_name, file_name)
-            st.error("🚑 请先在 Streamlit Secrets 中配置 PINECONE_API_KEY")
-            return False
-        os.environ["PINECONE_API_KEY"] = PINECONE_API_KEY
-
-        if t["db"] is None:
-            # 初始化连接云端索引，按主题划分 namespace（转码为 ASCII 兼容格式）
-            safe_namespace = make_namespace(topic_name)
-            t["db"] = get_vectorstore(safe_namespace)
 
         # 直接向 Pinecone 批量添加文档向量
         for i in range(0, len(chunks), batch):
@@ -293,7 +349,11 @@ def process_and_add_to_topic(file_path, file_name, api_key, topic_name=None):
         if file_name not in t["files"]:
             t["files"].append(file_name)
         st.session_state.chat_history.append(
-            {"role": "system_notice", "content": f"📚 《{file_name}》已加入主题「{topic_name}」。"}
+            {
+                "role": "system_notice",
+                "content": f"📚 《{file_name}》已加入主题「{topic_name}」。",
+                "topic": topic_name,
+            }
         )
         save_manifest_to_cloud(topic_name, file_name, manifest)
         logger.info(

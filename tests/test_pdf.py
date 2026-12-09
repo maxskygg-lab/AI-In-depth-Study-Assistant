@@ -57,7 +57,81 @@ def test_reconstruct_manifest_from_chunks():
     assert manifest["chunks"] == 2
 
 
-def test_process_rejects_pdf_without_text(fake_state, monkeypatch):
+def test_file_fingerprint_identical_for_same_content(tmp_path):
+    first = tmp_path / "a.pdf"
+    second = tmp_path / "renamed.pdf"
+    first.write_bytes(b"%PDF-1.4 same bytes")
+    second.write_bytes(b"%PDF-1.4 same bytes")
+
+    assert pdf.file_fingerprint(str(first)) == pdf.file_fingerprint(str(second))
+    assert len(pdf.file_fingerprint(str(first))) == 16
+
+
+def test_find_existing_paper_matches_fingerprint_not_name():
+    class _Chunk:
+        def __init__(self, paper, file_hash):
+            self.page_content = "text"
+            self.metadata = {"source_paper": paper, "file_hash": file_hash}
+
+    chunks = [_Chunk("old-name.pdf", "abc"), _Chunk("legacy.pdf", None)]
+
+    assert pdf.find_existing_paper(chunks, "abc") == "old-name.pdf"
+    assert pdf.find_existing_paper(chunks, "zzz") is None
+    assert pdf.find_existing_paper(chunks, "") is None
+
+
+def test_remove_paper_deletes_cloud_before_local(fake_state, monkeypatch):
+    order = []
+
+    class _DB:
+        def delete(self, filter=None, **kwargs):
+            order.append(("cloud", filter))
+            raise RuntimeError("offline")
+
+    t = {
+        "files": ["p.pdf", "q.pdf"],
+        "chunks": [types.SimpleNamespace(metadata={"source_paper": "p.pdf"})],
+        "db": _DB(),
+    }
+    fake_state["topics"] = {"topic": t}
+    monkeypatch.setattr(pdf, "st", types.SimpleNamespace(session_state=fake_state))
+
+    assert pdf.remove_paper_from_topic("topic", "p.pdf") is False
+    assert t["files"] == ["p.pdf", "q.pdf"]
+    assert len(t["chunks"]) == 1
+
+    t["db"] = types.SimpleNamespace(
+        delete=lambda filter=None, **kwargs: order.append(("cloud", filter))
+    )
+
+    assert pdf.remove_paper_from_topic("topic", "p.pdf") is True
+    assert t["files"] == ["q.pdf"]
+    assert t["chunks"] == []
+
+
+def test_process_skips_pdf_already_ingested_under_another_name(fake_state, monkeypatch, tmp_path):
+    fake_state["active_topic"] = "topic"
+    t = {"files": ["original.pdf"], "chunks": [], "db": None}
+    t["chunks"] = [
+        types.SimpleNamespace(metadata={"source_paper": "original.pdf", "file_hash": "abc"})
+    ]
+    fake_state["topics"] = {"topic": t}
+    infos = []
+    fake_st = types.SimpleNamespace(session_state=fake_state, info=infos.append)
+    monkeypatch.setattr(pdf, "st", fake_st)
+    monkeypatch.setattr(pdf, "file_fingerprint", lambda path: "abc")
+    monkeypatch.setattr(pdf, "load_pdf_documents", lambda *a, **k: [])
+
+    path = tmp_path / "renamed.pdf"
+    path.write_bytes(b"%PDF-1.4")
+
+    assert pdf.process_and_add_to_topic(str(path), "renamed.pdf", "key") is True
+    assert "内容相同" in infos[0]
+    assert t["files"] == ["original.pdf"]
+    assert len(t["chunks"]) == 1
+
+
+def test_process_rejects_pdf_without_text(fake_state, monkeypatch, tmp_path):
     fake_state["active_topic"] = "topic"
     fake_state["topics"] = {"topic": {"files": [], "chunks": [], "db": None}}
     errors = []
@@ -66,8 +140,10 @@ def test_process_rejects_pdf_without_text(fake_state, monkeypatch):
         error=lambda msg: errors.append(msg),
         warning=lambda msg: None,
         success=lambda msg: None,
+        info=lambda msg: None,
     )
     monkeypatch.setattr(pdf, "st", fake_st)
+    monkeypatch.setattr(pdf, "PINECONE_API_KEY", "key")
     monkeypatch.setattr(pdf, "load_pdf_documents", lambda *a, **k: [])
     monkeypatch.setattr(pdf, "split_documents_with_stats", lambda docs: ([], 0))
     monkeypatch.setattr(
@@ -84,9 +160,11 @@ def test_process_rejects_pdf_without_text(fake_state, monkeypatch):
             "chars": 0,
         },
     )
+    empty_pdf = tmp_path / "empty.pdf"
+    empty_pdf.write_bytes(b"%PDF-1.4")
 
     assert (
-        pdf.process_and_add_to_topic("empty.pdf", "empty.pdf", "key", topic_name="topic") is False
+        pdf.process_and_add_to_topic(str(empty_pdf), "empty.pdf", "key", topic_name="topic") is False
     )
     assert len(errors) == 1
     assert "未能提取到任何文字" in errors[0]

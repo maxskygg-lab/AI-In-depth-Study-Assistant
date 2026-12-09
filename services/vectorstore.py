@@ -19,11 +19,12 @@ def get_workspace_id():
     否则每次刷新页面 namespace 都会变，导致上传的数据“消失”。"""
     if "wm_workspace_id" in st.session_state:
         return st.session_state["wm_workspace_id"]
-    wid = None
+    wid, source = None, "fallback"
     # 1) 显式配置（最稳定，推荐在 secrets 里设置 WORKSPACE_ID）
     try:
         if "WORKSPACE_ID" in st.secrets and str(st.secrets["WORKSPACE_ID"]).strip():
             wid = hashlib.sha1(str(st.secrets["WORKSPACE_ID"]).strip().encode()).hexdigest()[:16]
+            source = "secret"
     except Exception as e:
         logger.debug("workspace_secret_unavailable error=%s", e)
     # 2) 登录邮箱（启用鉴权时可按用户隔离）
@@ -33,6 +34,7 @@ def get_workspace_id():
                 email = getattr(getattr(st, attr), "email", None)
                 if email:
                     wid = hashlib.sha1(email.encode()).hexdigest()[:16]
+                    source = "email"
                     break
             except Exception as e:
                 logger.debug("workspace_email_unavailable attr=%s error=%s", attr, e)
@@ -40,7 +42,14 @@ def get_workspace_id():
     if not wid:
         wid = "default"
     st.session_state["wm_workspace_id"] = wid
+    st.session_state["wm_workspace_source"] = source
     return wid
+
+
+def workspace_is_shared():
+    """未配置 WORKSPACE_ID 且未启用登录时，所有访问者共用同一个工作区。"""
+    get_workspace_id()
+    return st.session_state.get("wm_workspace_source") == "fallback"
 
 
 def make_namespace(topic_name):
@@ -218,6 +227,31 @@ def restore_topic_from_pinecone(topic_name, verbose=False):
             t["db"] = get_vectorstore(ns)
         except Exception as e2:
             logger.debug("restore_db_init_failed ns=%s error=%s", ns, e2)
+
+
+def delete_topic_vectors(topic_name):
+    """清空主题在云端的全部切片向量。
+
+    成功返回 True；失败返回 False，由调用方决定是否保留主题，
+    否则「从云端发现已有主题」会把这些向量重新扫成一个主题。
+    """
+    if not PINECONE_API_KEY:
+        # 没有密钥时云端无法读写，本地主题可以直接删除
+        return True
+    ns = make_namespace(topic_name)
+    started = time.perf_counter()
+    try:
+        _pinecone_index().delete(delete_all=True, namespace=ns)
+        logger.info(
+            "topic_vectors_deleted topic=%s ns=%s elapsed_ms=%.0f",
+            topic_name,
+            ns,
+            (time.perf_counter() - started) * 1000,
+        )
+        return True
+    except Exception as e:
+        logger.warning("topic_vectors_delete_failed topic=%s ns=%s error=%s", topic_name, ns, e)
+        return False
 
 
 def migrate_legacy_namespaces(topic_name):

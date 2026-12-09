@@ -11,6 +11,43 @@ class _Chunk:
             self.metadata["chunk_index"] = chunk_index
 
 
+def test_filter_chat_history_keeps_only_current_topic():
+    messages = [
+        {"role": "user", "content": "旧消息（没有 topic 字段）"},
+        {"role": "user", "content": "a1", "topic": "a"},
+        {"role": "assistant", "content": "a2", "topic": "a"},
+        {"role": "user", "content": "b1", "topic": "b"},
+    ]
+
+    assert context.filter_chat_history(messages, "b") == [messages[3]]
+    assert context.filter_chat_history(messages, "a") == messages[:3]
+
+
+def test_chat_history_for_llm_limits_roles_and_turns():
+    messages = [
+        {"role": "system_notice", "content": "已入库", "topic": "t"},
+        {"role": "user", "content": "u1", "topic": "t"},
+        {"role": "assistant", "content": "a1", "topic": "t"},
+        {"role": "user", "content": "b1", "topic": "other"},
+    ]
+    history = context.chat_history_for_llm(messages * 7, "t")
+
+    assert {m["role"] for m in history} == {"user", "assistant"}
+    assert len(history) == context.CHAT_HISTORY_MESSAGES
+    assert history[-1]["content"] == "a1"
+
+
+def test_drop_topic_chat_history(fake_state):
+    fake_state["chat_history"] = [
+        {"role": "user", "content": "a1", "topic": "a"},
+        {"role": "user", "content": "b1", "topic": "b"},
+    ]
+
+    context.drop_topic_chat_history("b")
+
+    assert [m["content"] for m in fake_state["chat_history"]] == ["a1"]
+
+
 def test_strip_overlap_removes_duplicate_boundary():
     previous = "A" * 200
     current = "A" * 120 + "B" * 80

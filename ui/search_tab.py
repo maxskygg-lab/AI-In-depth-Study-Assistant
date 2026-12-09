@@ -1,5 +1,6 @@
 """Tab 1：学术检索与文献图谱。"""
 
+import html
 import itertools
 import math
 import os
@@ -29,6 +30,11 @@ from services.utils import convert_to_excel, get_pure_arxiv_id
 from ui.graph import render_connected_graph
 
 logger = get_logger("ui.search")
+
+
+def _esc(value):
+    """转义后再拼进 unsafe_allow_html 的 HTML，防止外部文本注入标记。"""
+    return html.escape(str(value if value is not None else ""))
 
 
 def render_search_tab(user_api_key, ss_api_key):
@@ -255,21 +261,21 @@ def render_search_tab(user_api_key, ss_api_key):
                                     border-left:4px solid #6366f1;border-radius:10px;padding:14px 16px;">
                             <div style="font-size:.93em;font-weight:700;color:#1e293b;
                                         margin-bottom:10px;line-height:1.4;">
-                                📑 {info['title']}
+                                📑 {_esc(info['title'])}
                             </div>
                             <div style="display:flex;gap:12px;margin-bottom:12px;flex-wrap:wrap;">
                                 <span style="background:#e0e7ff;color:#3730a3;padding:2px 10px;
                                              border-radius:12px;font-size:.8em;font-weight:600;">
-                                    📅 {info['year'] or '年份未知'}
+                                    📅 {_esc(info['year'] or '年份未知')}
                                 </span>
                                 <span style="background:#fee2e2;color:#991b1b;padding:2px 10px;
                                              border-radius:12px;font-size:.8em;font-weight:600;">
-                                    🔥 {info['cites']} 引用
+                                    🔥 {_esc(info['cites'])} 引用
                                 </span>
                             </div>
                             <div style="font-size:.82em;color:#475569;
                                         max-height:320px;overflow-y:auto;line-height:1.65;">
-                                {info['abstract']}
+                                {_esc(info['abstract'])}
                             </div>
                         </div>
                         """,
@@ -502,14 +508,14 @@ def render_search_tab(user_api_key, ss_api_key):
                     box_content = ""
                     if ck in st.session_state.contributions_cache:
                         box_content += (
-                            f"💡 <b>贡献:</b> {st.session_state.contributions_cache[ck]}<br>"
+                            f"💡 <b>贡献:</b> {_esc(st.session_state.contributions_cache[ck])}<br>"
                         )
                     else:
                         box_content += (
                             "💡 <span style='color:#aaa;'>点击右侧 ✨ 生成核心贡献摘要</span><br>"
                         )
                     if ck in st.session_state.score_cache:
-                        box_content += f"⭐ <b>评分:</b> {st.session_state.score_cache[ck]}"
+                        box_content += f"⭐ <b>评分:</b> {_esc(st.session_state.score_cache[ck])}"
                     else:
                         box_content += (
                             "⭐ <span style='color:#aaa;'>点击右侧 ⭐ 获取SS综合打分</span>"
@@ -531,7 +537,7 @@ def render_search_tab(user_api_key, ss_api_key):
                             st.session_state.score_cache[ck] = score
                         st.rerun()
                 st.markdown(
-                    f'<div class="abstract-box"><b>摘要：</b>{res.summary.replace(chr(10)," ")}</div>',
+                    f'<div class="abstract-box"><b>摘要：</b>{_esc(res.summary.replace(chr(10), " "))}</div>',
                     unsafe_allow_html=True,
                 )
                 b1, b2, b3 = st.columns(3)

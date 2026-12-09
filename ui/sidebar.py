@@ -5,16 +5,21 @@ import tempfile
 
 import streamlit as st
 
+from services.context import drop_topic_chat_history
 from services.log import get_logger
-from services.pdf import process_and_add_to_topic
+from services.manifests import delete_manifests_for_topic
+from services.pdf import process_and_add_to_topic, remove_paper_from_topic
 from services.topics import discover_topics_from_cloud, save_topics_to_cloud
 from services.vectorstore import (
     active_topic_data,
+    delete_topic_vectors,
     make_namespace,
     migrate_legacy_namespaces,
     rebuild_topic_index,
     restore_topic_from_pinecone,
+    workspace_is_shared,
 )
+from ui.layout import confirm_destructive
 
 logger = get_logger("ui.sidebar")
 
@@ -27,6 +32,12 @@ def render_sidebar(user_api_key, ss_api_key):
     with st.sidebar:
         st.header("🎛️ 控制台")
         st.success("🚀 高速调研模式已激活")
+        if workspace_is_shared():
+            st.warning(
+                "⚠️ 未启用登录鉴权：所有访问者共用同一个工作区，主题和笔记互相可见。"
+                "本地使用可忽略；公开部署时请在 Streamlit Community Cloud 的应用设置中开启 "
+                "Authentication（登录后按邮箱自动隔离数据）。"
+            )
         if not ss_api_key:
             st.caption("⚠️ 未配置 SS_API_KEY，引用数与关联图谱可能受限流影响")
 
@@ -62,12 +73,18 @@ def render_sidebar(user_api_key, ss_api_key):
                     st.rerun()
 
         if len(st.session_state.topics) > 1:
-            if st.button(f"🗑️ 删除「{st.session_state.active_topic}」"):
+            allow_delete = confirm_destructive("我确认删除当前主题及其云端数据", "confirm_topic_delete")
+            if st.button(f"🗑️ 删除「{st.session_state.active_topic}」", disabled=not allow_delete):
                 deleted = st.session_state.active_topic
-                del st.session_state.topics[deleted]
-                st.session_state.active_topic = list(st.session_state.topics.keys())[0]
-                _persist_topics(removed=[deleted])
-                st.rerun()
+                # 先清云端数据；失败则保留主题，否则会被「发现已有主题」重新扫回来
+                if not (delete_topic_vectors(deleted) and delete_manifests_for_topic(deleted)):
+                    st.error("云端数据删除失败，主题已保留，请稍后重试。")
+                else:
+                    del st.session_state.topics[deleted]
+                    st.session_state.active_topic = list(st.session_state.topics.keys())[0]
+                    drop_topic_chat_history(deleted)
+                    _persist_topics(removed=[deleted])
+                    st.rerun()
 
         sync = st.session_state.get("topics_sync")
         if sync:
@@ -120,23 +137,14 @@ def render_sidebar(user_api_key, ss_api_key):
                     st.text(f"📄 {f[:16]}..." if len(f) > 18 else f"📄 {f}")
                 with c2:
                     if st.button("🗑️", key=f"del_{f}"):
-                        ts["files"].remove(f)
-                        ts["chunks"] = [
-                            c for c in ts["chunks"] if c.metadata.get("source_paper") != f
-                        ]
-                        if ts["db"]:
-                            try:
-                                ts["db"].delete(filter={"source_paper": f})
-                            except Exception as e:
-                                logger.warning(
-                                    "paper_delete_failed topic=%s file=%s error=%s",
-                                    st.session_state.active_topic,
-                                    f,
-                                    e,
-                                )
+                        # 先删云端切片，成功后再移除本地数据，避免刷新后论文又出现
+                        if not remove_paper_from_topic(st.session_state.active_topic, f):
+                            st.error(f"《{f}》云端切片删除失败，论文已保留，请稍后重试。")
+                            st.rerun()
                         rebuild_topic_index(st.session_state.active_topic, user_api_key)
                         st.rerun()
-            if st.button("🗑️ 清空主题", type="primary"):
+            allow_clear = confirm_destructive("我确认清空当前主题的全部论文", "confirm_topic_clear")
+            if st.button("🗑️ 清空主题", type="primary", disabled=not allow_clear):
                 if ts["db"]:
                     try:
                         safe_namespace = make_namespace(st.session_state.active_topic)
@@ -147,8 +155,10 @@ def render_sidebar(user_api_key, ss_api_key):
                             st.session_state.active_topic,
                             e,
                         )
+                        st.error("云端切片清空失败，请稍后重试。")
+                        st.rerun()
                 ts["files"], ts["chunks"], ts["db"] = [], [], None
-                st.session_state.chat_history = []
+                drop_topic_chat_history(st.session_state.active_topic)
                 st.rerun()
 
         st.markdown("---")

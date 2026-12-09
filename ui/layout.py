@@ -72,3 +72,12 @@ def setup_page():
     st.set_page_config(page_title="学术文献研读智能体", layout="wide", page_icon="🎓")
     st.markdown(_CSS, unsafe_allow_html=True)
     st.title("📖 学术文献研读智能体")
+
+
+def confirm_destructive(label, key):
+    """共用工作区下的破坏性操作需要先勾选确认；独立工作区直接放行。"""
+    from services.vectorstore import workspace_is_shared
+
+    if not workspace_is_shared():
+        return True
+    return st.checkbox(label, key=key, help="当前所有访问者共用同一个工作区，此操作会影响所有人")
