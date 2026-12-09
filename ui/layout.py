@@ -97,10 +97,13 @@ _CSS = """
 }
 
 [data-testid="stMainBlockContainer"],
-.block-container {
-  max-width: 1320px;
+.stMainBlockContainer,
+.block-container,
+[data-testid="stMain"] .block-container {
+  width: 100%;
+  max-width: 1320px !important;
   margin: 0 auto;
-  padding: 2.4rem 2.6rem 6rem;
+  padding: 2.4rem 2.6rem 6rem !important;
 }
 
 /* 顶栏透明化，把空间让给内容 */
@@ -351,6 +354,12 @@ button[kind="primary"],
   border: 1px solid var(--brand-700);
   box-shadow: var(--sh-brand);
 }
+button[kind="primary"] p, button[kind="primary"] span, button[kind="primary"] div,
+[data-testid="stBaseButton-primary"] p,
+[data-testid="stBaseButton-primary"] span,
+[data-testid="stBaseButton-primary"] div {
+  color: #fff;
+}
 button[kind="primary"]:hover:not(:disabled),
 [data-testid="stBaseButton-primary"]:hover:not(:disabled) {
   color: #fff;
@@ -488,6 +497,7 @@ button:disabled, button[disabled] {
 /* =========================================================
    6. 页签（主导航）
    ========================================================= */
+[data-testid="stTabs"] [role="tablist"],
 [data-testid="stTabs"] [data-baseweb="tab-list"] {
   width: fit-content;
   gap: .25rem;
@@ -498,9 +508,11 @@ button:disabled, button[disabled] {
   box-shadow: inset 0 1px 2px rgba(16,24,40,.05), var(--sh-1);
   backdrop-filter: blur(6px);
 }
+[data-testid="stTabs"] [role="tab"],
 [data-testid="stTabs"] [data-baseweb="tab"] {
   background: transparent;
-  border: none;
+  border: none !important;
+  border-bottom: none !important;
   border-radius: var(--r-pill);
   padding: .52rem 1.25rem;
   font-family: var(--font);
@@ -510,14 +522,17 @@ button:disabled, button[disabled] {
   transition: background-color var(--dur) var(--ease), color var(--dur) var(--ease),
               box-shadow var(--dur) var(--ease);
 }
+[data-testid="stTabs"] [role="tab"] p,
 [data-testid="stTabs"] [data-baseweb="tab"] p {
   margin: 0;
   font-weight: 600;
 }
+[data-testid="stTabs"] [role="tab"]:hover,
 [data-testid="stTabs"] [data-baseweb="tab"]:hover {
   background: rgba(255,255,255,.7);
   color: var(--ink-900);
 }
+[data-testid="stTabs"] [role="tab"][aria-selected="true"],
 [data-testid="stTabs"] [data-baseweb="tab"][aria-selected="true"] {
   background: var(--surface);
   color: var(--brand-600);
@@ -525,7 +540,8 @@ button:disabled, button[disabled] {
 }
 [data-testid="stTabs"] [data-baseweb="tab-highlight"],
 [data-testid="stTabs"] [data-baseweb="tab-border"] { display: none; }
-[data-testid="stTabs"] [data-baseweb="tab-panel"] { padding-top: 1.1rem; }
+[data-testid="stTabs"] [data-baseweb="tab-panel"],
+[data-testid="stTabs"] [role="tabpanel"] { padding-top: 1.1rem; }
 
 /* =========================================================
    7. 卡片：折叠面板 / 带边框容器
@@ -629,8 +645,11 @@ details[data-testid="stExpander"] > div { padding: .9rem 1.1rem 1.05rem; }
   border-right: 1px solid var(--line-200);
   box-shadow: 1px 0 0 rgba(255,255,255,.6) inset, 8px 0 24px -18px rgba(16,24,40,.18);
 }
-[data-testid="stSidebarContent"], [data-testid="stSidebar"] .block-container {
-  padding: 1.4rem 1.05rem 2.4rem;
+[data-testid="stSidebarContent"],
+[data-testid="stSidebar"] [data-testid="stMainBlockContainer"],
+[data-testid="stSidebar"] .block-container {
+  max-width: none !important;
+  padding: 1.4rem 1.05rem 2.4rem !important;
 }
 [data-testid="stSidebar"] h1,
 [data-testid="stSidebar"] h2,
