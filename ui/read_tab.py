@@ -30,6 +30,10 @@ logger = get_logger("ui.read")
 def render_read_tab(user_api_key, ss_api_key):
     # --- 1. 顶部控制栏：精准控制 Scope ---
     t = active_topic_data()
+    st.markdown(
+        '<div class="section-divider">📖 研读空间 · 提问与页码级溯源</div>',
+        unsafe_allow_html=True,
+    )
 
     # 布局：左侧选模式，右侧状态显示
     c_ctrl, c_info = st.columns([2, 3])

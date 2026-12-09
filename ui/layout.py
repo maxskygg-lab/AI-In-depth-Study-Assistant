@@ -375,6 +375,25 @@ details[data-testid="stExpander"] > summary p {
 }
 details[data-testid="stExpander"] > div { padding: .3rem 1.05rem 1rem; }
 
+/* 带边框容器（笔记卡片等） */
+[data-testid="stVerticalBlockBorderWrapper"] {
+    background: var(--wb-surface);
+    border: 1px solid var(--wb-line);
+    border-radius: var(--wb-r-lg);
+    box-shadow: var(--wb-shadow-sm);
+    padding: 1rem 1.1rem;
+    transition: transform var(--wb-dur) var(--wb-ease),
+                box-shadow var(--wb-dur) var(--wb-ease),
+                border-color var(--wb-dur) var(--wb-ease);
+    animation: wb-rise .34s var(--wb-ease) both;
+}
+[data-testid="stVerticalBlockBorderWrapper"]:hover {
+    transform: translateY(-2px);
+    border-color: #d5dcf5;
+    box-shadow: var(--wb-shadow-md);
+}
+[data-testid="stVerticalBlockBorderWrapper"] [data-testid="stVerticalBlock"] { gap: .3rem; }
+
 /* ---------- 8. 组件层：对话区 ---------- */
 [data-testid="stChatMessage"] {
     animation: wb-rise .34s var(--wb-ease) both;
