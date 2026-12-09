@@ -508,11 +508,10 @@ button:disabled, button[disabled] {
   width: fit-content;
   gap: .25rem;
   padding: 5px;
-  background: rgba(255,255,255,.72);
+  background: var(--line-100);
   border: 1px solid var(--line-200);
   border-radius: var(--r-pill);
-  box-shadow: inset 0 1px 2px rgba(16,24,40,.05), var(--sh-1);
-  backdrop-filter: blur(6px);
+  box-shadow: inset 0 1px 2px rgba(16,24,40,.05);
 }
 [data-testid="stTabs"] [role="tab"],
 [data-testid="stTabs"] [data-baseweb="tab"] {
@@ -544,8 +543,17 @@ button:disabled, button[disabled] {
   color: var(--brand-600);
   box-shadow: var(--sh-2);
 }
-[data-testid="stTabs"] [data-baseweb="tab-highlight"],
-[data-testid="stTabs"] [data-baseweb="tab-border"] { display: none; }
+[data-testid="stTabs"] [role="tab"][aria-selected="true"] p,
+[data-testid="stTabs"] [data-baseweb="tab"][aria-selected="true"] p {
+  color: var(--brand-600);
+}
+/* 去掉 Streamlit 默认的下划线指示条 */
+[data-baseweb="tab-highlight"] {
+  background: transparent !important;
+  height: 0 !important;
+  box-shadow: none !important;
+}
+[data-baseweb="tab-border"] { display: none !important; }
 [data-testid="stTabs"] [data-baseweb="tab-panel"],
 [data-testid="stTabs"] [role="tabpanel"] { padding-top: 1.1rem; }
 
