@@ -257,24 +257,19 @@ def render_search_tab(user_api_key, ss_api_key):
                     info = all_details[clicked_id]
                     st.markdown(
                         f"""
-                        <div style="background:#f8fafc;border:1px solid #e2e8f0;
-                                    border-left:4px solid #6366f1;border-radius:10px;padding:14px 16px;">
-                            <div style="font-size:.93em;font-weight:700;color:#1e293b;
-                                        margin-bottom:10px;line-height:1.4;">
+                        <div class="wb-graph-card">
+                            <div class="wb-graph-title">
                                 📑 {_esc(info['title'])}
                             </div>
-                            <div style="display:flex;gap:12px;margin-bottom:12px;flex-wrap:wrap;">
-                                <span style="background:#e0e7ff;color:#3730a3;padding:2px 10px;
-                                             border-radius:12px;font-size:.8em;font-weight:600;">
+                            <div class="wb-graph-meta">
+                                <span class="wb-chip">
                                     📅 {_esc(info['year'] or '年份未知')}
                                 </span>
-                                <span style="background:#fee2e2;color:#991b1b;padding:2px 10px;
-                                             border-radius:12px;font-size:.8em;font-weight:600;">
+                                <span class="wb-chip wb-chip-danger">
                                     🔥 {_esc(info['cites'])} 引用
                                 </span>
                             </div>
-                            <div style="font-size:.82em;color:#475569;
-                                        max-height:320px;overflow-y:auto;line-height:1.65;">
+                            <div class="wb-graph-abstract">
                                 {_esc(info['abstract'])}
                             </div>
                         </div>
@@ -323,8 +318,7 @@ def render_search_tab(user_api_key, ss_api_key):
                             st.rerun()
                 else:
                     st.markdown(
-                        """<div style="background:#f1f5f9;border:1px dashed #cbd5e1;border-radius:10px;
-                                      padding:40px 16px;text-align:center;color:#94a3b8;font-size:.88em;
+                        """<div class="wb-empty-graph" style="padding:40px 16px;text-align:center;
                                       min-height:260px;display:flex;align-items:center;justify-content:center;">
                             ← 点击左侧节点<br>查看完整详情</div>""",
                         unsafe_allow_html=True,
