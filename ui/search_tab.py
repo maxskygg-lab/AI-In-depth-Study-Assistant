@@ -28,6 +28,7 @@ from services.semantic_scholar import (
 )
 from services.utils import convert_to_excel, get_pure_arxiv_id
 from ui.graph import render_connected_graph
+from ui.layout import section_header
 
 logger = get_logger("ui.search")
 
@@ -38,63 +39,66 @@ def _esc(value):
 
 
 def render_search_tab(user_api_key, ss_api_key):
-    st.markdown('<div class="section-divider">🌍 学术检索</div>', unsafe_allow_html=True)
+    section_header("🌍 学术检索")
 
-    sq1, sq2 = st.columns([4, 2])
-    with sq1:
-        search_query = st.text_input(
-            "关键词",
-            value=st.session_state.suggested_query,
-            placeholder="输入关键词，例如: education robot",
-            label_visibility="collapsed",
-        )
-    with sq2:
-        sort_mode = st.selectbox(
-            "排序",
-            ["🔥 相关性", "🌟 综合(相关+质量)", "💎 质量优先", "📅 最新", "📈 引用量"],
-            label_visibility="collapsed",
-        )
-
-    rel_w = 1.0
-    qual_w = 0.0
-    if sort_mode in ["🌟 综合(相关+质量)", "💎 质量优先"]:
-        # 根据选择的模式，给予不同的初始滑块位置（综合默认60%，质量优先默认20%）
-        default_rel = 60 if "综合" in sort_mode else 20
-        rel_weight_pct = st.slider(
-            "⚖️ 自定义权重配比 (任意调节，左拉看重质量，右拉看重相关性)",
-            min_value=0,
-            max_value=100,
-            value=default_rel,
-            step=1,
-            format="相关性 %d%%",
-        )
-        rel_w = rel_weight_pct / 100.0
-        qual_w = 1.0 - rel_w
-        st.caption(
-            f"💡 当前计算规则：总分 = (真实语义分 × **{rel_w:.2f}**) + (AI质量分 × **{qual_w:.2f}**)"
-        )
-
-    with st.expander("⚙️ 高级筛选 (学科/期刊)"):
-        adv1, adv2 = st.columns(2)
-        with adv1:
-            category_options = {
-                "所有学科": "",
-                "计算机科学 (Computer Science)": "cs.*",
-                "物理学 (Physics)": "(physics.* OR astro-ph.* OR cond-mat.* OR gr-qc.* OR hep-ex.* OR hep-lat.* OR hep-ph.* OR hep-th.* OR nucl-ex.* OR nucl-th.* OR quant-ph.*)",
-                "数学 (Mathematics)": "math.*",
-                "统计学 (Statistics)": "stat.*",
-                "电气工程与系统科学 (EESS)": "eess.*",
-                "定量生物学 (Quantitative Biology)": "q-bio.*",
-                "定量金融 (Quantitative Finance)": "q-fin.*",
-                "经济学 (Economics)": "econ.*",
-            }
-            selected_category = st.selectbox("学科分类过滤", list(category_options.keys()))
-        with adv2:
-            journal_query = st.text_input(
-                "期刊/杂志/会议名称 (选填)", placeholder="例如: Nature, IEEE,ACM,CVPR,NIPS"
+    with st.container(border=True):
+        sq1, sq2 = st.columns([4, 2])
+        with sq1:
+            search_query = st.text_input(
+                "关键词",
+                value=st.session_state.suggested_query,
+                placeholder="输入关键词，例如: education robot",
+                label_visibility="collapsed",
+            )
+        with sq2:
+            sort_mode = st.selectbox(
+                "排序",
+                ["🔥 相关性", "🌟 综合(相关+质量)", "💎 质量优先", "📅 最新", "📈 引用量"],
+                label_visibility="collapsed",
             )
 
-    if st.button("🚀 检索", use_container_width=True) and search_query:
+        rel_w = 1.0
+        qual_w = 0.0
+        if sort_mode in ["🌟 综合(相关+质量)", "💎 质量优先"]:
+            # 根据选择的模式，给予不同的初始滑块位置（综合默认60%，质量优先默认20%）
+            default_rel = 60 if "综合" in sort_mode else 20
+            rel_weight_pct = st.slider(
+                "⚖️ 自定义权重配比 (任意调节，左拉看重质量，右拉看重相关性)",
+                min_value=0,
+                max_value=100,
+                value=default_rel,
+                step=1,
+                format="相关性 %d%%",
+            )
+            rel_w = rel_weight_pct / 100.0
+            qual_w = 1.0 - rel_w
+            st.caption(
+                f"💡 当前计算规则：总分 = (真实语义分 × **{rel_w:.2f}**) + (AI质量分 × **{qual_w:.2f}**)"
+            )
+
+        with st.expander("⚙️ 高级筛选 (学科/期刊)"):
+            adv1, adv2 = st.columns(2)
+            with adv1:
+                category_options = {
+                    "所有学科": "",
+                    "计算机科学 (Computer Science)": "cs.*",
+                    "物理学 (Physics)": "(physics.* OR astro-ph.* OR cond-mat.* OR gr-qc.* OR hep-ex.* OR hep-lat.* OR hep-ph.* OR hep-th.* OR nucl-ex.* OR nucl-th.* OR quant-ph.*)",
+                    "数学 (Mathematics)": "math.*",
+                    "统计学 (Statistics)": "stat.*",
+                    "电气工程与系统科学 (EESS)": "eess.*",
+                    "定量生物学 (Quantitative Biology)": "q-bio.*",
+                    "定量金融 (Quantitative Finance)": "q-fin.*",
+                    "经济学 (Economics)": "econ.*",
+                }
+                selected_category = st.selectbox("学科分类过滤", list(category_options.keys()))
+            with adv2:
+                journal_query = st.text_input(
+                    "期刊/杂志/会议名称 (选填)", placeholder="例如: Nature, IEEE,ACM,CVPR,NIPS"
+                )
+
+        search_clicked = st.button("🚀 检索", use_container_width=True)
+
+    if search_clicked and search_query:
         with st.spinner("正在向 ArXiv 请求数据..."):
             try:
                 asort = arxiv.SortCriterion.Relevance
@@ -224,7 +228,7 @@ def render_search_tab(user_api_key, ss_api_key):
 
     # ── 图谱区：聚焦论文在列表中时就地渲染（贴在论文卡片下方），否则回退到列表上方 ──
     def render_graph_section():
-        st.markdown('<div class="section-divider">📊 文献关联图谱</div>', unsafe_allow_html=True)
+        section_header("📊 文献关联图谱")
         min_cf = st.slider("最低引用数过滤", 0, 200, 5, step=1, key="graph_cite_filter")
         graph_err = None
         graph_status = None
@@ -257,26 +261,13 @@ def render_search_tab(user_api_key, ss_api_key):
                     info = all_details[clicked_id]
                     st.markdown(
                         f"""
-                        <div style="background:#f8fafc;border:1px solid #e2e8f0;
-                                    border-left:4px solid #6366f1;border-radius:10px;padding:14px 16px;">
-                            <div style="font-size:.93em;font-weight:700;color:#1e293b;
-                                        margin-bottom:10px;line-height:1.4;">
-                                📑 {_esc(info['title'])}
+                        <div class="wb-panel">
+                            <div class="wb-panel__title">📑 {_esc(info['title'])}</div>
+                            <div class="wb-panel__meta">
+                                <span class="wb-chip">📅 {_esc(info['year'] or '年份未知')}</span>
+                                <span class="wb-chip">🔥 {_esc(info['cites'])} 引用</span>
                             </div>
-                            <div style="display:flex;gap:12px;margin-bottom:12px;flex-wrap:wrap;">
-                                <span style="background:#e0e7ff;color:#3730a3;padding:2px 10px;
-                                             border-radius:12px;font-size:.8em;font-weight:600;">
-                                    📅 {_esc(info['year'] or '年份未知')}
-                                </span>
-                                <span style="background:#fee2e2;color:#991b1b;padding:2px 10px;
-                                             border-radius:12px;font-size:.8em;font-weight:600;">
-                                    🔥 {_esc(info['cites'])} 引用
-                                </span>
-                            </div>
-                            <div style="font-size:.82em;color:#475569;
-                                        max-height:320px;overflow-y:auto;line-height:1.65;">
-                                {_esc(info['abstract'])}
-                            </div>
+                            <div class="wb-panel__abstract">{_esc(info['abstract'])}</div>
                         </div>
                         """,
                         unsafe_allow_html=True,
@@ -323,10 +314,10 @@ def render_search_tab(user_api_key, ss_api_key):
                             st.rerun()
                 else:
                     st.markdown(
-                        """<div style="background:#f1f5f9;border:1px dashed #cbd5e1;border-radius:10px;
-                                      padding:40px 16px;text-align:center;color:#94a3b8;font-size:.88em;
-                                      min-height:260px;display:flex;align-items:center;justify-content:center;">
-                            ← 点击左侧节点<br>查看完整详情</div>""",
+                        """<div class="wb-empty">
+                            <div class="wb-empty__icon">🕸️</div>
+                            <div>点击左侧图谱中的节点<br>在这里查看论文完整详情</div>
+                        </div>""",
                         unsafe_allow_html=True,
                     )
 
@@ -339,150 +330,154 @@ def render_search_tab(user_api_key, ss_api_key):
 
     # ── 检索结果列表 ──
     if st.session_state.search_results:
-        st.markdown(
-            f'<div class="section-divider">📋 检索结果（已加载 {len(st.session_state.search_results)} 篇）'
-            f'<span class="perf-badge">⚡ 缓存 {len(st.session_state.citations_global_cache)} 篇</span></div>',
-            unsafe_allow_html=True,
+        section_header(
+            f"📋 检索结果（已加载 {len(st.session_state.search_results)} 篇）",
+            badge=f"⚡ 缓存 {len(st.session_state.citations_global_cache)} 篇",
         )
 
         col_excel, col_score, col_pdf = st.columns(3)
 
         with col_excel:
-            st.write("📊 **导出数据**")
-            st.download_button(
-                label="📥 下载 Excel 表格",
-                data=convert_to_excel(st.session_state.search_results),
-                file_name=f"ArXiv_Search_{datetime.now().strftime('%m%d_%H%M')}.xlsx",
-                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                use_container_width=True,
-            )
+            with st.container(border=True):
+                st.write("📊 **导出数据**")
+                st.download_button(
+                    label="📥 下载 Excel 表格",
+                    data=convert_to_excel(st.session_state.search_results),
+                    file_name=f"ArXiv_Search_{datetime.now().strftime('%m%d_%H%M')}.xlsx",
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    use_container_width=True,
+                )
 
         with col_score:
-            score_num = st.number_input(
-                "⭐ **打分数量 (篇)**",
-                min_value=1,
-                max_value=max(1, len(st.session_state.search_results)),
-                value=min(20, len(st.session_state.search_results)),
-                step=1,
-                key="batch_score_n",
-            )
-            if st.button(f"🚀 开始打分 (前 {score_num} 篇)", use_container_width=True):
-                with st.spinner(
-                    f"🚀 正在后台并行请求 DeepSeek 给前 {score_num} 篇打分，请耐心等待..."
-                ):
-                    to_process = st.session_state.search_results[:score_num]
-                    pending = [
-                        p
-                        for p in to_process
-                        if p["obj"].title[:60] not in st.session_state.score_cache
-                    ]
-                    if pending:
-                        with ThreadPoolExecutor(max_workers=5) as pool:
-                            futures = {
-                                pool.submit(
-                                    get_paper_score,
-                                    p["obj"].entry_id,
-                                    p["obj"].title,
-                                    p["obj"].summary,
-                                    user_api_key,
-                                    ss_api_key,
-                                ): p["obj"].title[:60]
-                                for p in pending
-                            }
-                            for future in as_completed(futures):
-                                key = futures[future]
-                                try:
-                                    st.session_state.score_cache[key] = future.result()
-                                except Exception as e:
-                                    logger.debug(
-                                        "paper_score_task_failed title=%s error=%s", key, e
-                                    )
-                                    st.session_state.score_cache[key] = "（打分失败）"
-                st.success(f"✅ 前 {score_num} 篇论文已打分完毕！")
-                time.sleep(2)
-                st.rerun()
-
-        with col_pdf:
-            st.write("📦 **下载原文范围 (篇)**")
-            c_dl_1, c_dl_2 = st.columns(2)
-            with c_dl_1:
-                dl_start = st.number_input(
-                    "从第",
+            with st.container(border=True):
+                score_num = st.number_input(
+                    "⭐ **打分数量 (篇)**",
                     min_value=1,
                     max_value=max(1, len(st.session_state.search_results)),
-                    value=1,
+                    value=min(20, len(st.session_state.search_results)),
                     step=1,
-                    key="batch_dl_start",
+                    key="batch_score_n",
                 )
-            with c_dl_2:
-                dl_end = st.number_input(
-                    "到第",
-                    min_value=dl_start,
-                    max_value=max(dl_start, len(st.session_state.search_results)),
-                    value=max(dl_start, min(dl_start + 9, len(st.session_state.search_results))),
-                    step=1,
-                    key="batch_dl_end",
-                )
+                if st.button(f"🚀 开始打分 (前 {score_num} 篇)", use_container_width=True):
+                    with st.spinner(
+                        f"🚀 正在后台并行请求 DeepSeek 给前 {score_num} 篇打分，请耐心等待..."
+                    ):
+                        to_process = st.session_state.search_results[:score_num]
+                        pending = [
+                            p
+                            for p in to_process
+                            if p["obj"].title[:60] not in st.session_state.score_cache
+                        ]
+                        if pending:
+                            with ThreadPoolExecutor(max_workers=5) as pool:
+                                futures = {
+                                    pool.submit(
+                                        get_paper_score,
+                                        p["obj"].entry_id,
+                                        p["obj"].title,
+                                        p["obj"].summary,
+                                        user_api_key,
+                                        ss_api_key,
+                                    ): p["obj"].title[:60]
+                                    for p in pending
+                                }
+                                for future in as_completed(futures):
+                                    key = futures[future]
+                                    try:
+                                        st.session_state.score_cache[key] = future.result()
+                                    except Exception as e:
+                                        logger.debug(
+                                            "paper_score_task_failed title=%s error=%s", key, e
+                                        )
+                                        st.session_state.score_cache[key] = "（打分失败）"
+                    st.success(f"✅ 前 {score_num} 篇论文已打分完毕！")
+                    time.sleep(2)
+                    st.rerun()
 
-            if st.button(f"🔄 打包 ZIP ({dl_start}-{dl_end} 篇)", use_container_width=True):
-                # ==========================
-                # ==========================
-                import zipfile
-
-                # 使用硬盘临时文件替代内存缓冲
-                temp_zip_path = os.path.join(
-                    tempfile.gettempdir(), f"arxiv_batch_{uuid.uuid4().hex[:8]}.zip"
-                )
-                to_dl = st.session_state.search_results[dl_start - 1 : dl_end]
-                dl_total = len(to_dl)
-
-                # 使用状态文本与进度条，保证网页实时与后台通讯
-                status_text = st.empty()
-                progress_bar = st.progress(0)
-
-                with zipfile.ZipFile(temp_zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
-                    for idx, item in enumerate(to_dl):
-                        res = item["obj"]
-                        status_text.text(
-                            f"📥 正在提取并压缩 ({idx+1}/{dl_total}): {res.title[:25]}..."
-                        )
-                        try:
-                            # 增加 1.5 秒安全休眠，防高并发触发 ArXiv 的防 DDoS 封锁
-                            time.sleep(1.5)
-                            p_path = download_arxiv_pdf_direct(res.entry_id)
-                            safe_title = re.sub(r'[\\/*?:"<>|]', "", res.title)[:50]
-                            # 文件名加上原始排名序号，方便对应
-                            filename = f"{dl_start + idx}_{safe_title}.pdf"
-                            zf.write(p_path, arcname=filename)
-                            os.remove(p_path)
-                        except Exception as e:
-                            logger.debug("pdf_pack_skip title=%s error=%s", res.title[:60], e)
-                        # 每次循环更新进度，维持前端存活
-                        progress_bar.progress((idx + 1) / dl_total)
-
-                status_text.text("✅ 打包完成！正在生成最终下载链接...")
-
-                # 保留文件路径，而不是将几百兆数据塞进内存变量
-                st.session_state.ready_zip_path = temp_zip_path
-                st.session_state.ready_zip_name = (
-                    f"ArXiv_PDFs_{dl_start}to{dl_end}_{datetime.now().strftime('%m%d_%H%M')}.zip"
-                )
-                # ==========================
-                # ==========================
-
-            # 如果缓存里有打包好的文件路径，打开文件流供按钮下载，零内存占用！
-            if st.session_state.get("ready_zip_path") and os.path.exists(
-                st.session_state.get("ready_zip_path")
-            ):
-                with open(st.session_state.ready_zip_path, "rb") as f:
-                    st.download_button(
-                        label="✅ 点击下载压缩包",
-                        data=f,
-                        file_name=st.session_state.ready_zip_name,
-                        mime="application/zip",
-                        use_container_width=True,
-                        type="primary",
+        with col_pdf:
+            with st.container(border=True):
+                st.write("📦 **下载原文范围 (篇)**")
+                c_dl_1, c_dl_2 = st.columns(2)
+                with c_dl_1:
+                    dl_start = st.number_input(
+                        "从第",
+                        min_value=1,
+                        max_value=max(1, len(st.session_state.search_results)),
+                        value=1,
+                        step=1,
+                        key="batch_dl_start",
                     )
+                with c_dl_2:
+                    dl_end = st.number_input(
+                        "到第",
+                        min_value=dl_start,
+                        max_value=max(dl_start, len(st.session_state.search_results)),
+                        value=max(
+                            dl_start, min(dl_start + 9, len(st.session_state.search_results))
+                        ),
+                        step=1,
+                        key="batch_dl_end",
+                    )
+
+                if st.button(f"🔄 打包 ZIP ({dl_start}-{dl_end} 篇)", use_container_width=True):
+                    # ==========================
+                    # ==========================
+                    import zipfile
+
+                    # 使用硬盘临时文件替代内存缓冲
+                    temp_zip_path = os.path.join(
+                        tempfile.gettempdir(), f"arxiv_batch_{uuid.uuid4().hex[:8]}.zip"
+                    )
+                    to_dl = st.session_state.search_results[dl_start - 1 : dl_end]
+                    dl_total = len(to_dl)
+
+                    # 使用状态文本与进度条，保证网页实时与后台通讯
+                    status_text = st.empty()
+                    progress_bar = st.progress(0)
+
+                    with zipfile.ZipFile(temp_zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+                        for idx, item in enumerate(to_dl):
+                            res = item["obj"]
+                            status_text.text(
+                                f"📥 正在提取并压缩 ({idx+1}/{dl_total}): {res.title[:25]}..."
+                            )
+                            try:
+                                # 增加 1.5 秒安全休眠，防高并发触发 ArXiv 的防 DDoS 封锁
+                                time.sleep(1.5)
+                                p_path = download_arxiv_pdf_direct(res.entry_id)
+                                safe_title = re.sub(r'[\\/*?:"<>|]', "", res.title)[:50]
+                                # 文件名加上原始排名序号，方便对应
+                                filename = f"{dl_start + idx}_{safe_title}.pdf"
+                                zf.write(p_path, arcname=filename)
+                                os.remove(p_path)
+                            except Exception as e:
+                                logger.debug("pdf_pack_skip title=%s error=%s", res.title[:60], e)
+                            # 每次循环更新进度，维持前端存活
+                            progress_bar.progress((idx + 1) / dl_total)
+
+                    status_text.text("✅ 打包完成！正在生成最终下载链接...")
+
+                    # 保留文件路径，而不是将几百兆数据塞进内存变量
+                    st.session_state.ready_zip_path = temp_zip_path
+                    st.session_state.ready_zip_name = (
+                        f"ArXiv_PDFs_{dl_start}to{dl_end}_{datetime.now().strftime('%m%d_%H%M')}.zip"
+                    )
+                    # ==========================
+                    # ==========================
+
+                # 如果缓存里有打包好的文件路径，打开文件流供按钮下载，零内存占用！
+                if st.session_state.get("ready_zip_path") and os.path.exists(
+                    st.session_state.get("ready_zip_path")
+                ):
+                    with open(st.session_state.ready_zip_path, "rb") as f:
+                        st.download_button(
+                            label="✅ 点击下载压缩包",
+                            data=f,
+                            file_name=st.session_state.ready_zip_name,
+                            mime="application/zip",
+                            use_container_width=True,
+                            type="primary",
+                        )
 
         st.markdown("---")
 

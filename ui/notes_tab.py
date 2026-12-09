@@ -1,5 +1,7 @@
 """Tab 3：笔记库。"""
 
+import html
+
 import streamlit as st
 
 from services.log import get_logger
@@ -9,17 +11,15 @@ from services.notes import (
     retry_unsynced_notes,
     sync_notes_from_cloud,
 )
-from ui.layout import confirm_destructive
+from ui.layout import confirm_destructive, section_header
 
 logger = get_logger("ui.notes")
 
 
 def render_notes_tab():
-    c_title, c_sync = st.columns([4, 1])
-    with c_title:
-        st.subheader("📌 我的笔记库")
+    section_header("📌 我的笔记库")
+    c_spacer, c_sync = st.columns([4, 1])
     with c_sync:
-        st.write("")
         if st.button("🔄 同步云端笔记", help="重新从云端拉取并合并本工作区的笔记"):
             try:
                 with st.spinner("同步中..."):
@@ -66,28 +66,31 @@ def render_notes_tab():
         st.caption(f"共 {len(filtered)} 条")
         for note in reversed(filtered):
             with st.container(border=True):
-                h1, h2, h3 = st.columns([3, 2, 1])
-            with h1:
-                st.markdown(
-                    f'<span class="topic-badge">🗂️ {note["topic"]}</span>', unsafe_allow_html=True
-                )
-                for tag in note["tags"]:
-                    st.markdown(f'<span class="note-tag">#{tag}</span>', unsafe_allow_html=True)
-            with h2:
-                st.caption(f"🕐 {note['ts']}")
-            with h3:
-                if st.button("🗑️", key=f"delnote_{note['id']}"):
-                    # 先删云端，成功后再删本地；失败则保留，避免刷新后又“复活”
-                    if delete_notes_in_cloud([note["id"]]):
-                        st.session_state.notes = [
-                            n for n in st.session_state.notes if n["id"] != note["id"]
-                        ]
-                    else:
-                        st.toast("云端删除失败，笔记已保留，请稍后重试", icon="⚠️")
-                    st.rerun()
-            if note.get("question"):
-                st.markdown(f"**❓ {note['question']}**")
-            st.markdown(note["content"])  # 完整内容，不截断
+                h1, h2, h3 = st.columns([5, 2, 1])
+                with h1:
+                    chips = [
+                        f'<span class="topic-badge">🗂️ {html.escape(str(note["topic"]))}</span>'
+                    ]
+                    chips += [
+                        f'<span class="note-tag">#{html.escape(str(tag))}</span>'
+                        for tag in note["tags"]
+                    ]
+                    st.markdown("".join(chips), unsafe_allow_html=True)
+                with h2:
+                    st.caption(f"🕐 {note['ts']}")
+                with h3:
+                    if st.button("🗑️", key=f"delnote_{note['id']}"):
+                        # 先删云端，成功后再删本地；失败则保留，避免刷新后又“复活”
+                        if delete_notes_in_cloud([note["id"]]):
+                            st.session_state.notes = [
+                                n for n in st.session_state.notes if n["id"] != note["id"]
+                            ]
+                        else:
+                            st.toast("云端删除失败，笔记已保留，请稍后重试", icon="⚠️")
+                        st.rerun()
+                if note.get("question"):
+                    st.markdown(f"**❓ {note['question']}**")
+                st.markdown(note["content"])  # 完整内容，不截断
 
         st.markdown("---")
         allow_clear = confirm_destructive("我确认清空所有主题的全部笔记", "confirm_notes_clear")

@@ -23,6 +23,7 @@ from services.pdf import reconstruct_manifest_from_chunks
 from services.retrieval import hybrid_retrieve
 from services.semantic_scholar import fetch_ss_paper_details_by_title
 from services.vectorstore import active_topic_data
+from ui.layout import section_header
 
 logger = get_logger("ui.read")
 
@@ -31,23 +32,26 @@ def render_read_tab(user_api_key, ss_api_key):
     # --- 1. 顶部控制栏：精准控制 Scope ---
     t = active_topic_data()
 
+    section_header("📖 研读空间")
+
     # 布局：左侧选模式，右侧状态显示
-    c_ctrl, c_info = st.columns([2, 3])
-    with c_ctrl:
-        # 核心修改：明确的范围选择，不再默认全库检索
-        scope_options = ["🌐 全库综合 (对比/综述)"] + t["files"]
-        selected_scope = st.selectbox(
-            "📚 阅读范围 (Scope)",
-            scope_options,
-            index=0,
-            help="选择“全库”进行跨论文对比；选择“单篇”将只检索该论文内容，更省 Token 且更精准。",
-        )
-    with c_info:
-        # 显示当前 Token 使用情况预估或入库状态
-        if selected_scope == "🌐 全库综合 (对比/综述)":
-            st.caption(f"🚀 当前模式：检索所有 {len(t['files'])} 篇论文")
-        else:
-            st.caption("🎯 当前模式：**专注研读** (已屏蔽其他论文干扰)")
+    with st.container(border=True):
+        c_ctrl, c_info = st.columns([2, 3])
+        with c_ctrl:
+            # 核心修改：明确的范围选择，不再默认全库检索
+            scope_options = ["🌐 全库综合 (对比/综述)"] + t["files"]
+            selected_scope = st.selectbox(
+                "📚 阅读范围 (Scope)",
+                scope_options,
+                index=0,
+                help="选择“全库”进行跨论文对比；选择“单篇”将只检索该论文内容，更省 Token 且更精准。",
+            )
+        with c_info:
+            # 显示当前 Token 使用情况预估或入库状态
+            if selected_scope == "🌐 全库综合 (对比/综述)":
+                st.caption(f"🚀 当前模式：检索所有 {len(t['files'])} 篇论文")
+            else:
+                st.caption("🎯 当前模式：**专注研读** (已屏蔽其他论文干扰)")
 
     st.divider()
 

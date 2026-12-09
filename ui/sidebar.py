@@ -30,7 +30,18 @@ def _persist_topics(removed=None):
 
 def render_sidebar(user_api_key, ss_api_key):
     with st.sidebar:
-        st.header("🎛️ 控制台")
+        st.markdown(
+            """
+            <div class="wb-brand">
+              <div class="wb-brand__mark">🎛️</div>
+              <div>
+                <div class="wb-brand__name">控制台</div>
+                <div class="wb-brand__role">主题 · 论文 · 云端同步</div>
+              </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
         st.success("🚀 高速调研模式已激活")
         if workspace_is_shared():
             st.warning(
