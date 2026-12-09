@@ -96,14 +96,20 @@ _CSS = """
   -webkit-font-smoothing: antialiased;
 }
 
+/* Streamlit 的内容容器在不同版本里有多个名字，全部覆盖（含外层 46rem 限制） */
+[data-testid="stAppViewBlockContainer"],
 [data-testid="stMainBlockContainer"],
+.stAppViewBlockContainer,
 .stMainBlockContainer,
 .block-container,
-[data-testid="stMain"] .block-container {
-  width: 100%;
+[data-testid="stMain"] > div,
+section[class*="stMain"] > div {
+  width: 100% !important;
   max-width: 1320px !important;
-  margin: 0 auto;
+  margin-left: auto !important;
+  margin-right: auto !important;
   padding: 2.4rem 2.6rem 6rem !important;
+  box-sizing: border-box !important;
 }
 
 /* 顶栏透明化，把空间让给内容 */
@@ -646,8 +652,10 @@ details[data-testid="stExpander"] > div { padding: .9rem 1.1rem 1.05rem; }
   box-shadow: 1px 0 0 rgba(255,255,255,.6) inset, 8px 0 24px -18px rgba(16,24,40,.18);
 }
 [data-testid="stSidebarContent"],
+[data-testid="stSidebar"] [data-testid="stAppViewBlockContainer"],
 [data-testid="stSidebar"] [data-testid="stMainBlockContainer"],
-[data-testid="stSidebar"] .block-container {
+[data-testid="stSidebar"] .block-container,
+[data-testid="stSidebar"] > div {
   max-width: none !important;
   padding: 1.4rem 1.05rem 2.4rem !important;
 }
