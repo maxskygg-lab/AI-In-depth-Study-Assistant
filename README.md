@@ -14,6 +14,16 @@
 
 ---
 
+## 最近更新
+
+| 日期 | 变更 |
+|------|------|
+| 2026-12 | **界面视觉升级**：重建整套设计系统。页首改为全页唯一的深色 hero 锚点，确立 `canvas → surface → raised → hero` 四层高度模型；阴影统一为「发丝描边 + 接触阴影 + 环境阴影」三段式；修正了 Streamlit 1.37 容器选择器误伤导致的「框中框」问题，并恢复了此前从未生效的提示条语义色。功能逻辑与交互规则完全不变。 |
+| 2026-11 | 权重可调的相关性/引用量配比、检索结果导出与批量下载 |
+| 2026-10 | 主题级云端持久化：主题注册表、笔记、页级清单分别落库，刷新或换设备后自动恢复 |
+
+---
+
 ## 应用场景
 
 | 项目 | 说明 |
@@ -57,6 +67,11 @@
 ## 技术栈
 
 - **界面**：Streamlit、streamlit-agraph（关系图谱）
+- **设计系统**：`ui/layout.py` 内自建的一套 CSS 令牌体系（色彩 / 阴影 / 圆角 / 间距 / 动效），
+  采用「学术书房」方向：冷灰纸感画布 + 深墨蓝主色 + 青玉 / 琥珀 / 绯红语义点缀。
+  层次分 `canvas → surface → raised → hero` 四层，页首 hero 是全页唯一的深色块，承担视觉锚点；
+  阴影统一为「发丝描边 + 接触阴影 + 环境阴影」三段式，卡片带顶部内高光以获得纸面受光感。
+  主题在 `.streamlit/config.toml` 中固定为浅色。
 - **大模型**：DeepSeek（`deepseek-chat`，OpenAI 兼容接口）
 - **向量库**：Pinecone Serverless（`pinecone>=5.0.0`、`langchain-pinecone`）
 - **Embedding / 重排**：`sentence-transformers/all-MiniLM-L6-v2`、`cross-encoder/ms-marco-MiniLM-L-6-v2`
@@ -112,6 +127,21 @@ pyflakes app.py services ui tests
 
 以上命令与 `.github/workflows/ci.yml` 一致，提交前本地跑通即可。
 日志级别通过环境变量 `LOG_LEVEL` 控制，默认 `INFO`；排查问题时可设为 `DEBUG`。
+
+### 改界面样式须知
+
+样式全部集中在 `ui/layout.py` 的 `_CSS`。改之前请注意三个 Streamlit 1.37 的行为：
+
+1. **改完必须重启服务**。Streamlit 会缓存 `ui.*` 模块，热重载与 `runOnSave` 都不会让 CSS 改动生效。
+2. **`stVerticalBlockBorderWrapper` 不等于 `st.container(border=True)`**。侧边栏根节点、每一列、页签面板、
+   折叠面板内容、聊天气泡都会套一层。只有
+   `[data-testid="stVerticalBlock"] > [data-testid="stVerticalBlockBorderWrapper"]`
+   才是用户显式声明的带边框容器，其余必须保持透明，否则整页会出现「框中框」。
+3. **提示条的类型标记在内层**。`[data-baseweb="notification"][kind="info"]` 在 1.37 已失效（`kind` 属性不存在），
+   需用 `[data-testid="stAlert"]:has([data-testid="stNotificationContentInfo"])` 这类写法匹配；
+   且只给内层 `[data-baseweb="notification"]` 上色，外层 `stAlert` 保持透明，否则出现双层框。
+
+建议用浏览器 DevTools 的 `getComputedStyle` 确认选择器命中，而不是只看截图。
 
 ### 配置密钥
 
