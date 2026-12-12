@@ -96,7 +96,7 @@ def render_search_tab(user_api_key, ss_api_key):
                     "期刊/杂志/会议名称 (选填)", placeholder="例如: Nature, IEEE,ACM,CVPR,NIPS"
                 )
 
-        search_clicked = st.button("🚀 检索", use_container_width=True)
+        search_clicked = st.button("🚀 检索", use_container_width=True, type="primary")
 
     if search_clicked and search_query:
         with st.spinner("正在向 ArXiv 请求数据..."):
