@@ -6,6 +6,7 @@ import tempfile
 import streamlit as st
 
 from services.context import drop_topic_chat_history
+from services.digests import delete_digests_for_topic
 from services.log import get_logger
 from services.manifests import delete_manifests_for_topic
 from services.pdf import process_and_add_to_topic, remove_paper_from_topic
@@ -94,6 +95,7 @@ def render_sidebar(user_api_key, ss_api_key):
                     del st.session_state.topics[deleted]
                     st.session_state.active_topic = list(st.session_state.topics.keys())[0]
                     drop_topic_chat_history(deleted)
+                    delete_digests_for_topic(deleted)  # 摘要缓存可再生，尽力清理，不阻塞删除
                     _persist_topics(removed=[deleted])
                     st.rerun()
 

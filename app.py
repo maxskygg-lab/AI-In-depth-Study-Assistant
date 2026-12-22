@@ -22,6 +22,7 @@ for _module in _REQUIRED_MODULES:
         st.stop()
 
 from services.config import SS_API_KEY, USER_API_KEY
+from services.digests import load_digests_from_cloud
 from services.log import get_logger, setup_logging
 from services.manifests import load_manifests_from_cloud
 from services.notes import retry_unsynced_notes, sync_notes_from_cloud
@@ -74,6 +75,11 @@ if not st.session_state.get("topics_loaded"):
 if not st.session_state.get("manifests_loaded"):
     load_manifests_from_cloud()
     st.session_state["manifests_loaded"] = True
+
+# --- 启动时取回云端论文摘要（每个会话一次；命中签名即复用，首问不再重新生成） ---
+if not st.session_state.get("digests_loaded"):
+    load_digests_from_cloud()
+    st.session_state["digests_loaded"] = True
 
 # --- 启动时同步云端笔记（每个会话一次；失败不阻塞应用启动） ---
 if not st.session_state.get("notes_synced"):

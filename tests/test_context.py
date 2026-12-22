@@ -200,6 +200,8 @@ def test_get_paper_digest_caches_result(fake_state, monkeypatch):
 
     fake_llm = _FakeLLM()
     monkeypatch.setattr(context, "get_deepseek_llm", lambda *a, **k: fake_llm)
+    # 摘要上云走真实模型/网络，单元测试里 mock 掉，保持离线快速
+    monkeypatch.setattr("services.digests.save_digest_to_cloud", lambda *a, **k: True)
 
     chunk = _Chunk("some paper text", page=0)
     first = context.get_paper_digest("paper.pdf", [chunk], "key", with_meta=False)

@@ -475,6 +475,13 @@ def get_paper_digest(paper, chunks, api_key, ss_key="", with_meta=True):
         "signature": signature,
     }
     cache[paper] = result
+    # 摘要上云：新会话启动时取回复用，避免每次首问都重新调用大模型
+    try:
+        from .digests import save_digest_to_cloud
+
+        save_digest_to_cloud(st.session_state.get("active_topic", ""), paper, result)
+    except Exception as e:
+        logger.debug("digest_cloud_save_skipped paper=%s error=%s", paper, e)
     logger.info("paper_digest_ok paper=%s chunks=%d pages=%d", paper, len(selected), len(pages))
     return result
 
