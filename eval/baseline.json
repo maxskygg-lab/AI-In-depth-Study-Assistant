@@ -1,0 +1,212 @@
+{
+  "k": 5,
+  "summary": {
+    "questions": 25,
+    "recall@5": 0.85,
+    "mrr": 0.826,
+    "page_recall": 0.83,
+    "citation_hit": 0.96
+  },
+  "rows": [
+    {
+      "id": "ev3-01",
+      "paper": "1610.09610.pdf",
+      "recall_at_k": 0.5,
+      "mrr": 0.5,
+      "page_recall": 0.5,
+      "citation_hit": true
+    },
+    {
+      "id": "ev3-02",
+      "paper": "1610.09610.pdf",
+      "recall_at_k": 1.0,
+      "mrr": 1.0,
+      "page_recall": 1.0,
+      "citation_hit": true
+    },
+    {
+      "id": "ev3-03",
+      "paper": "1610.09610.pdf",
+      "recall_at_k": 1.0,
+      "mrr": 1.0,
+      "page_recall": 1.0,
+      "citation_hit": true
+    },
+    {
+      "id": "ev3-04",
+      "paper": "1610.09610.pdf",
+      "recall_at_k": 1.0,
+      "mrr": 1.0,
+      "page_recall": 1.0,
+      "citation_hit": true
+    },
+    {
+      "id": "ev3-05",
+      "paper": "1610.09610.pdf",
+      "recall_at_k": 1.0,
+      "mrr": 1.0,
+      "page_recall": 1.0,
+      "citation_hit": true
+    },
+    {
+      "id": "ev3-06",
+      "paper": "1610.09610.pdf",
+      "recall_at_k": 1.0,
+      "mrr": 1.0,
+      "page_recall": 1.0,
+      "citation_hit": true
+    },
+    {
+      "id": "ev3-07",
+      "paper": "1610.09610.pdf",
+      "recall_at_k": 1.0,
+      "mrr": 1.0,
+      "page_recall": 1.0,
+      "citation_hit": true
+    },
+    {
+      "id": "tel-01",
+      "paper": "1702.04835.pdf",
+      "recall_at_k": 1.0,
+      "mrr": 1.0,
+      "page_recall": 1.0,
+      "citation_hit": true
+    },
+    {
+      "id": "tel-02",
+      "paper": "1702.04835.pdf",
+      "recall_at_k": 1.0,
+      "mrr": 1.0,
+      "page_recall": 1.0,
+      "citation_hit": true
+    },
+    {
+      "id": "tel-03",
+      "paper": "1702.04835.pdf",
+      "recall_at_k": 1.0,
+      "mrr": 1.0,
+      "page_recall": 1.0,
+      "citation_hit": true
+    },
+    {
+      "id": "tel-04",
+      "paper": "1702.04835.pdf",
+      "recall_at_k": 1.0,
+      "mrr": 1.0,
+      "page_recall": 1.0,
+      "citation_hit": true
+    },
+    {
+      "id": "tel-05",
+      "paper": "1702.04835.pdf",
+      "recall_at_k": 1.0,
+      "mrr": 1.0,
+      "page_recall": 1.0,
+      "citation_hit": true
+    },
+    {
+      "id": "tel-06",
+      "paper": "1702.04835.pdf",
+      "recall_at_k": 1.0,
+      "mrr": 1.0,
+      "page_recall": 1.0,
+      "citation_hit": true
+    },
+    {
+      "id": "tel-07",
+      "paper": "1702.04835.pdf",
+      "recall_at_k": 1.0,
+      "mrr": 1.0,
+      "page_recall": 1.0,
+      "citation_hit": true
+    },
+    {
+      "id": "tel-08",
+      "paper": "1702.04835.pdf",
+      "recall_at_k": 0.5,
+      "mrr": 1.0,
+      "page_recall": 0.5,
+      "citation_hit": true
+    },
+    {
+      "id": "tel-09",
+      "paper": "1702.04835.pdf",
+      "recall_at_k": 1.0,
+      "mrr": 1.0,
+      "page_recall": 1.0,
+      "citation_hit": true
+    },
+    {
+      "id": "mob-01",
+      "paper": "1710.03064.pdf",
+      "recall_at_k": 0.5,
+      "mrr": 0.2,
+      "page_recall": 0.5,
+      "citation_hit": true
+    },
+    {
+      "id": "mob-02",
+      "paper": "1710.03064.pdf",
+      "recall_at_k": 1.0,
+      "mrr": 1.0,
+      "page_recall": 1.0,
+      "citation_hit": true
+    },
+    {
+      "id": "mob-03",
+      "paper": "1710.03064.pdf",
+      "recall_at_k": 1.0,
+      "mrr": 1.0,
+      "page_recall": 1.0,
+      "citation_hit": true
+    },
+    {
+      "id": "mob-04",
+      "paper": "1710.03064.pdf",
+      "recall_at_k": 1.0,
+      "mrr": 1.0,
+      "page_recall": 1.0,
+      "citation_hit": true
+    },
+    {
+      "id": "mob-05",
+      "paper": "1710.03064.pdf",
+      "recall_at_k": 1.0,
+      "mrr": 0.25,
+      "page_recall": 1.0,
+      "citation_hit": true
+    },
+    {
+      "id": "mob-06",
+      "paper": "1710.03064.pdf",
+      "recall_at_k": 0.0,
+      "mrr": 0.0,
+      "page_recall": 0.0,
+      "citation_hit": false
+    },
+    {
+      "id": "x-01",
+      "paper": "",
+      "recall_at_k": 0.25,
+      "mrr": 0.2,
+      "page_recall": 0.25,
+      "citation_hit": true
+    },
+    {
+      "id": "x-02",
+      "paper": "",
+      "recall_at_k": 1.0,
+      "mrr": 1.0,
+      "page_recall": 0.5,
+      "citation_hit": true
+    },
+    {
+      "id": "x-03",
+      "paper": "",
+      "recall_at_k": 0.5,
+      "mrr": 0.5,
+      "page_recall": 0.5,
+      "citation_hit": true
+    }
+  ]
+}

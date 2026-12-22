@@ -141,6 +141,10 @@ celerybeat.pid
 .streamlit/*
 !.streamlit/config.toml
 .screenshots/
+# 评测：切片数据含论文原文且可由脚本再生，不入库；保留脚本/题集/结果/图表
+eval/chunks_*.json
+# WorkBuddy 工作区内部目录
+.workbuddy/
 .envrc
 .venv
 env/
@@ -210,3 +214,6 @@ cython_debug/
 marimo/_static/
 marimo/_lsp/
 __marimo__/
+
+# 杂项产物
+*.miora

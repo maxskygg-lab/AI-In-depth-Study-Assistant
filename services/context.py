@@ -20,12 +20,14 @@ CHAT_HISTORY_MESSAGES = 12
 def filter_chat_history(messages, topic_name, limit=None, roles=None):
     """按主题筛选对话记录，切换主题后不再混入其它主题的对话。
 
-    没有记录主题的旧消息归入当前主题；roles 用于只取用户与助手消息。
+    没有记录主题的旧消息只归入历史中第一个出现的主题，避免在每个主题下重复出现；
+    若整段历史都没有主题标记，则归入当前主题。roles 用于只取用户与助手消息。
     """
+    legacy_topic = next((m["topic"] for m in messages if m.get("topic")), topic_name)
     selected = [
         m
         for m in messages
-        if m.get("topic", topic_name) == topic_name
+        if m.get("topic", legacy_topic) == topic_name
         and (roles is None or m.get("role") in roles)
     ]
     return selected if limit is None else selected[-limit:]

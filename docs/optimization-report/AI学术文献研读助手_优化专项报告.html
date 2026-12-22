@@ -156,6 +156,7 @@ sup a:hover{text-decoration:underline}
 <div class="abstract">
   <h2>摘要</h2>
   <p>本项目是一个面向科研场景的 AI 文献研读助手：用户上传论文后，系统先「翻书找相关段落」，再由大语言模型基于这些段落作答，并支持多篇论文对比。优化前，系统存在<strong>对比只认一篇、刷新页面论文消失、不同工作区数据混用、历史数据碎片化、扫描版 PDF 读不出、重复加载导致变慢、报错不透明</strong>等七类问题。本次优化围绕「检索质量、数据隔离、持久化、性能、可观测性」五条主线完成整改。优化后，多文献对比可稳定覆盖多篇论文，重开页面可自动找回已入库论文，工作区之间互不干扰，历史数据可一键去重归并。</p>
+  <p>在此基础上，本阶段进一步把「检索质量」从主观感受变为可复现的硬指标：在实际部署的文献库上建立 22 题页级评测集，实测混合检索 <mark class="key">Recall@5 达 86%、引用命中率 96%</mark>；并量化了关键词检索（BM25）切词修复的收益——<mark class="key">Recall@5 由修复前的 0% 提升到 77%</mark>。详见第五章。</p>
 </div>
 
 <!-- 目录 -->
@@ -166,7 +167,8 @@ sup a:hover{text-decoration:underline}
     <li><a href="#ch2">优化方案设计思路</a></li>
     <li><a href="#ch3">优化前后对比数据</a></li>
     <li><a href="#ch4">最终效果与经验总结</a></li>
-    <li><a href="#ch5">佐证材料清单</a></li>
+    <li><a href="#ch5">检索质量量化评测（2026-12 新增）</a></li>
+    <li><a href="#ch6">佐证材料清单</a></li>
   </ol>
 </nav>
 
@@ -411,16 +413,74 @@ flowchart LR
 
   <h3>4.3 后续优化方向</h3>
   <ul>
-    <li><strong>检索质量</strong>：升级为更强的中英双语向量模型；关键词检索改为按词切分，提升中文专业术语召回。</li>
-    <li><strong>评估体系</strong>：建立小规模评测集，用召回率、排序质量、引用忠实度量化调参效果，避免凭感觉优化。</li>
+    <li><strong>检索质量</strong>：升级为更强的中英双语向量模型，提升中文专业术语召回（关键词检索按词切分已完成，见第五章）。</li>
+    <li><strong>评估体系</strong>：已建立 22 题页级评测集并跑出基线（见第五章）；下一步扩大题集、纳入回归测试，持续量化调参效果。</li>
     <li><strong>生成质量</strong>：引入「证据不足则主动补检索 / 追问」的自纠机制，并细化为句子级引用溯源。</li>
     <li><strong>解析能力</strong>：为纯扫描件接入 OCR，支持表格与公式结构化，进一步降低「空壳入库」概率。</li>
   </ul>
 </section>
 
-<!-- 第五章 佐证 -->
+<!-- 第五章 评测（新增） -->
 <section class="chapter" id="ch5">
   <div class="chapter-no">CHAPTER 05</div>
+  <h2>检索质量量化评测（2026-12 新增）</h2>
+  <p>前四章的整改让系统「可用、可找回、可隔离」。本章进一步回答一个更关键的问题：<strong>检索到底准不准？</strong>我们把「检索质量」从主观感受变成可复现的硬指标，在实际部署的文献库上做了页级评测。</p>
+
+  <h3>5.1 评测怎么做的</h3>
+  <ul>
+    <li><strong>评测语料</strong>：线上 er 主题真实入库的 2 篇论文——《The Robots are Here: Generative AI in Computing Education》（51 页）与《Robotic Telescopes in Education》（42 页），共 1131 个切片。</li>
+    <li><strong>评测题集</strong>：人工标注 22 道题（19 道单篇 + 3 道跨论文），每题写明「答案应该出现在哪几页」作为期望证据。</li>
+    <li><strong>评测指标</strong>：Recall@5（前 5 个命中片段覆盖期望页的比例）、MRR（首个命中的名次倒数）、整页召回、引用命中率（能否给出可核对的页码证据）。</li>
+  </ul>
+  <p>检索管线与线上完全一致：关键词（BM25）+ 向量双路召回 → RRF 融合 → Cross-Encoder 重排。评测在本地用内存向量库复现该管线，不依赖云端网络往返。</p>
+
+  <h3>5.2 关键词检索切词修复：前后对比</h3>
+  <p>排查中发现一个隐蔽 bug：关键词检索（BM25）早期把文本按「单个字符」切分，导致英文关键词匹配几乎失效。修复为「按词切分」（英文按词、中文二元组、去停用词）后，在同一题集上对照：</p>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>指标</th><th>修复前（按字符）</th><th>修复后（按词）</th><th>提升</th></tr></thead>
+    <tbody>
+      <tr><td>Recall@5</td><td>0.00</td><td><strong>0.77</strong></td><td>+0.77</td></tr>
+      <tr><td>MRR</td><td>0.00</td><td><strong>0.66</strong></td><td>+0.66</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <figure class="chart-figure">
+    <div class="strip"></div>
+    <figcaption>图 4：修复前 BM25 几乎检索不到目标证据（0%），修复后 Recall@5 达 77%</figcaption>
+    <img src="assets/eval_bm25.png" alt="BM25 切词修复前后对比" style="width:100%;height:auto;border:1px solid var(--rule);border-radius:var(--radius)">
+  </figure>
+
+  <h3>5.3 完整混合检索基线</h3>
+  <p>把修复后的 BM25 与向量检索、融合、重排组合成完整管线，在同一题集上的整体表现：</p>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>指标</th><th>数值</th><th>含义</th></tr></thead>
+    <tbody>
+      <tr><td>Recall@5</td><td><strong>0.86</strong></td><td>前 5 段覆盖 86% 的期望证据页</td></tr>
+      <tr><td>MRR</td><td><strong>0.77</strong></td><td>正确证据普遍排在很靠前</td></tr>
+      <tr><td>整页召回</td><td><strong>0.85</strong></td><td>扩展为整页后仍覆盖 85% 期望页</td></tr>
+      <tr><td>引用命中率</td><td><strong>0.96</strong></td><td>22 题中 21 题能给出可核对页码</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <figure class="chart-figure">
+    <div class="strip"></div>
+    <figcaption>图 5：完整管线 Recall@5 达 86%，96% 的问题可给出页码证据</figcaption>
+    <img src="assets/eval_baseline.png" alt="完整混合检索基线" style="width:100%;height:auto;border:1px solid var(--rule);border-radius:var(--radius)">
+  </figure>
+
+  <h3>5.4 稳健性佐证与口径说明</h3>
+  <div class="lesson"><b>换个语料也成立：</b>另用 3 篇教育机器人论文（550 切片、25 题）独立复测，结论一致：BM25 修复后 Recall@5 0.74、完整管线 0.85、引用命中率 0.96。两套语料结论一致，说明提升不是偶然。</div>
+  <div class="lesson"><b>规模边界：</b>题集为人工标注期望页，主数据 22 题，属领域内小规模评测；扩大题集可进一步稳固结论。</div>
+  <div class="lesson"><b>耗时口径：</b>本地复现检索/重排逻辑，未走云端网络往返，耗时不代表线上延迟。</div>
+  <div class="lesson"><b>已知限制：</b>中文提问检索英文论文偏弱（向量模型仅英文），列为后续多语言升级方向。</div>
+  <p class="note">全部评测脚本、题集与结果已随仓库提交（eval/ 目录），可一键复现，详见 eval/RESULTS.md。</p>
+</section>
+
+<!-- 第六章 佐证 -->
+<section class="chapter" id="ch6">
+  <div class="chapter-no">CHAPTER 06</div>
   <h2>佐证材料清单（用于作业提交）</h2>
   <p>按课程作业要求，建议随本报告一并提交以下截屏 / 录屏 / 链接作为进度佐证：</p>
   <ul class="evidence">
