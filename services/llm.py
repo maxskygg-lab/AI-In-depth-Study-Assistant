@@ -21,6 +21,11 @@ def get_deepseek_llm(api_key, temperature=0.1):
         openai_api_key=api_key,
         openai_api_base="https://api.deepseek.com",
         temperature=temperature,
+        timeout=60,
+        max_retries=2,
+        # 本地 Anaconda brotli 1.0.9 不支持 httpx2 的 output_buffer_limit 解压参数，
+        # 默认请求 br 会在收到响应后本地解压崩溃；强制 gzip 可正常完成请求与鉴权。
+        default_headers={"Accept-Encoding": "gzip"},
     )
 
 

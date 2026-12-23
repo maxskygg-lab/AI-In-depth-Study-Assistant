@@ -5,6 +5,11 @@ import re
 
 import streamlit as st
 
+from .evidence import (
+    build_evidence_pool as _build_evidence_pool,
+    expand_to_pages as _expand_to_pages,
+    strip_overlap,
+)
 from .llm import get_deepseek_llm
 from .log import get_logger
 from .retrieval import select_representative_chunks
@@ -13,6 +18,7 @@ from .semantic_scholar import fetch_ss_paper_details_by_title
 logger = get_logger("context")
 
 DIGEST_CHUNKS = 24
+DIGEST_PROMPT_VERSION = "v2"
 # 提问时带给模型的最近几轮对话（用于追问）；更多轮次会显著增加 token 消耗
 CHAT_HISTORY_MESSAGES = 12
 
@@ -27,8 +33,7 @@ def filter_chat_history(messages, topic_name, limit=None, roles=None):
     selected = [
         m
         for m in messages
-        if m.get("topic", legacy_topic) == topic_name
-        and (roles is None or m.get("role") in roles)
+        if m.get("topic", legacy_topic) == topic_name and (roles is None or m.get("role") in roles)
     ]
     return selected if limit is None else selected[-limit:]
 
@@ -208,56 +213,29 @@ def is_completeness_question(query):
 
 
 def expand_to_pages(docs, chunks, max_pages=8, max_chars_per_page=4000, max_total_chars=30000):
-    """把检索到的碎片扩展成整页原文，减少“只给一段话”的断裂感。
+    """委托给纯证据层，保留 context 命名空间兼容旧调用方。"""
+    return _expand_to_pages(docs, chunks, max_pages, max_chars_per_page, max_total_chars)
 
-    同一页只保留一次；按传入顺序优先，超过预算则截断。
-    """
-    if not docs:
-        return []
-    from langchain_core.documents import Document
 
-    by_page = {}
-    for chunk in chunks:
-        paper = chunk.metadata.get("source_paper")
-        if not paper:
-            continue
-        by_page.setdefault((paper, _page(chunk)), []).append(chunk)
-
-    result = []
-    seen = set()
-    total_chars = 0
-    for doc in docs:
-        paper = doc.metadata.get("source_paper")
-        page = _page(doc)
-        key = (paper, page)
-        if key in seen:
-            continue
-        page_chunks = by_page.get(key)
-        if page_chunks:
-            page_chunks = sorted(page_chunks, key=_chunk_index)
-            parts = []
-            previous = ""
-            for chunk in page_chunks:
-                raw = chunk.page_content.replace("\n", " ").strip()
-                snippet = strip_overlap(previous, raw)
-                previous = raw
-                if snippet:
-                    parts.append(snippet)
-            text = "\n".join(parts).strip()
-        else:
-            text = doc.page_content.strip()
-        if not text:
-            continue
-        if len(text) > max_chars_per_page:
-            text = text[:max_chars_per_page] + "…"
-        if total_chars + len(text) > max_total_chars:
-            break
-        result.append(Document(page_content=text, metadata={**doc.metadata, "parent": True}))
-        seen.add(key)
-        total_chars += len(text)
-        if len(result) >= max_pages:
-            break
-    return result
+def build_evidence_pool(
+    retrieved,
+    cited_docs,
+    chunks,
+    max_pages=8,
+    max_chars_per_page=4000,
+    max_total_chars=30000,
+    min_retrieved_pages=None,
+):
+    """委托给纯证据层：检索命中保底、摘要引用页补槽，与离线评测共用同一实现。"""
+    return _build_evidence_pool(
+        retrieved,
+        cited_docs,
+        chunks,
+        max_pages=max_pages,
+        max_chars_per_page=max_chars_per_page,
+        max_total_chars=max_total_chars,
+        min_retrieved_pages=min_retrieved_pages,
+    )
 
 
 def _format_pages(pages, limit=10):
@@ -336,17 +314,6 @@ def format_manifest_report(papers, chunks, digests, manifests, topic_name):
     return "\n".join(lines).strip()
 
 
-def strip_overlap(previous, current, min_overlap=80, max_overlap=400):
-    """去掉相邻切片之间因 chunk_overlap 产生的重复文本。"""
-    if not previous:
-        return current
-    limit = min(len(previous), len(current), max_overlap)
-    for size in range(limit, min_overlap - 1, -1):
-        if previous[-size:] == current[:size]:
-            return current[size:]
-    return current
-
-
 def _paper_meta(paper, ss_key):
     title = paper.replace(".pdf", "").strip()
     meta = {"title": title, "authors": "", "year": "", "venue": "", "tldr": ""}
@@ -421,22 +388,31 @@ def build_digest_prompt(paper, chunks, meta):
     return "\n".join(lines)
 
 
-def get_paper_digest(paper, chunks, api_key, ss_key="", with_meta=True):
-    """生成并缓存单篇论文摘要；失败时退回代表性原文摘录。"""
+def _digest_cache_key(topic_name, paper):
+    return f"{topic_name}::{paper}"
+
+
+def get_paper_digest(paper, chunks, api_key, ss_key="", with_meta=True, topic_name=None):
+    """生成并缓存单篇论文摘要；失败时退回代表性原文摘录。
+
+    缓存键包含主题名，签名哈希全部代表片段全文与提示词版本，避免跨主题同名文件互串。
+    """
+    topic_name = topic_name if topic_name is not None else st.session_state.get("active_topic", "")
     selected = select_representative_chunks(chunks, max_chunks=DIGEST_CHUNKS)
     signature = hashlib.sha1(
-        "|".join(
+        "\n".join(
             [
-                paper,
+                f"{topic_name}::{paper}",
                 str(len(chunks)),
-                selected[0].page_content[:80] if selected else "",
-                selected[-1].page_content[-80:] if selected else "",
+                DIGEST_PROMPT_VERSION,
                 "meta" if with_meta else "plain",
+                *[hashlib.sha1(c.page_content.encode("utf-8")).hexdigest() for c in selected],
             ]
         ).encode("utf-8")
     ).hexdigest()
     cache = st.session_state.setdefault("paper_digests", {})
-    cached = cache.get(paper)
+    cache_key = _digest_cache_key(topic_name, paper)
+    cached = cache.get(cache_key)
     if cached and cached.get("signature") == signature:
         return cached
 
@@ -454,7 +430,7 @@ def get_paper_digest(paper, chunks, api_key, ss_key="", with_meta=True):
             "chunk_count": 0,
             "signature": signature,
         }
-        cache[paper] = result
+        cache[cache_key] = result
         return result
 
     try:
@@ -463,9 +439,15 @@ def get_paper_digest(paper, chunks, api_key, ss_key="", with_meta=True):
         digest = response.content.strip()
     except Exception as e:
         logger.warning("paper_digest_failed paper=%s error=%s", paper, e)
-        digest = "（摘要生成失败，以下为代表性原文摘录）\n" + "\n".join(
-            f"[P{_page(c)}] {c.page_content[:300]}" for c in selected[:8]
-        )
+        # 失败兜底只供本轮降级使用：不写缓存、不上云，避免失败结果被后续提问一直复用
+        return {
+            "digest": "（摘要生成失败，以下为代表性原文摘录）\n"
+            + "\n".join(f"[P{_page(c)}] {c.page_content[:300]}" for c in selected[:8]),
+            "meta": meta,
+            "pages": pages,
+            "chunk_count": len(selected),
+            "signature": signature,
+        }
 
     result = {
         "digest": digest,
@@ -474,32 +456,37 @@ def get_paper_digest(paper, chunks, api_key, ss_key="", with_meta=True):
         "chunk_count": len(selected),
         "signature": signature,
     }
-    cache[paper] = result
+    cache[cache_key] = result
     # 摘要上云：新会话启动时取回复用，避免每次首问都重新调用大模型
     try:
         from .digests import save_digest_to_cloud
 
-        save_digest_to_cloud(st.session_state.get("active_topic", ""), paper, result)
+        save_digest_to_cloud(topic_name, paper, result)
     except Exception as e:
         logger.debug("digest_cloud_save_skipped paper=%s error=%s", paper, e)
     logger.info("paper_digest_ok paper=%s chunks=%d pages=%d", paper, len(selected), len(pages))
     return result
 
 
-def get_paper_digests(papers, chunks, api_key, ss_key="", with_meta=True):
+def get_paper_digests(papers, chunks, api_key, ss_key="", with_meta=True, topic_name=None):
     """批量生成摘要，供矩阵、综述和跨论文问答共用。"""
     result = {}
     for paper in papers:
         paper_chunks = [c for c in chunks if c.metadata.get("source_paper") == paper]
-        result[paper] = get_paper_digest(paper, paper_chunks, api_key, ss_key, with_meta)
+        result[paper] = get_paper_digest(
+            paper, paper_chunks, api_key, ss_key, with_meta, topic_name=topic_name
+        )
     return result
 
 
-def format_digests(digests):
-    """把摘要字典拼成 LLM 上下文。"""
+def format_digests(digests, max_chars=None):
+    """把摘要字典拼成 LLM 上下文；max_chars 限制总注入长度。"""
     parts = []
     for paper, info in digests.items():
         meta = info.get("meta", {})
         header = meta.get("title") or paper
         parts.append(f"【论文：{header}】\n{info.get('digest', '')}")
-    return "\n\n".join(parts)
+    text = "\n\n".join(parts)
+    if max_chars and len(text) > max_chars:
+        text = text[:max_chars] + "\n…（摘要背景已按长度预算截断）"
+    return text

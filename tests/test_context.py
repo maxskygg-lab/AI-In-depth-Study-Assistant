@@ -210,3 +210,149 @@ def test_get_paper_digest_caches_result(fake_state, monkeypatch):
     assert first["digest"] == "digest"
     assert second["digest"] == "digest"
     assert fake_llm.calls == 1
+
+
+def test_get_paper_digest_signature_covers_middle_content_and_isolates_topics(
+    fake_state, monkeypatch
+):
+    class _FakeLLM:
+        def __init__(self):
+            self.calls = 0
+
+        def invoke(self, prompt):
+            self.calls += 1
+            return types.SimpleNamespace(content=f"digest-{self.calls}")
+
+    fake_llm = _FakeLLM()
+    monkeypatch.setattr(context, "get_deepseek_llm", lambda *a, **k: fake_llm)
+    monkeypatch.setattr("services.digests.save_digest_to_cloud", lambda *a, **k: True)
+
+    # 25 段使 representative 抽样跳过部分中间段；取所有片段必被哈希覆盖的子集验证强签名
+    base = [_Chunk(f"paper text chunk {i}", page=i, chunk_index=i) for i in range(5)]
+    context.get_paper_digest("paper.pdf", base, "key", with_meta=False, topic_name="t1")
+    # 改动中间片段（保持首 80 字与末 80 字所在的片段不变）
+    changed = list(base)
+    changed[2] = _Chunk("CHANGED middle content", page=2, chunk_index=2)
+    context.get_paper_digest("paper.pdf", changed, "key", with_meta=False, topic_name="t1")
+    assert fake_llm.calls == 2
+
+    # 两个主题同名 paper.pdf 交替调用：各自命中缓存，切换新增 LLM 调用为 0
+    context.get_paper_digest("paper.pdf", base, "key", with_meta=False, topic_name="t2")
+    calls_after_t2 = fake_llm.calls
+    context.get_paper_digest("paper.pdf", changed, "key", with_meta=False, topic_name="t1")
+    context.get_paper_digest("paper.pdf", base, "key", with_meta=False, topic_name="t2")
+    assert fake_llm.calls == calls_after_t2
+    assert "t1::paper.pdf" in fake_state["paper_digests"]
+    assert "t2::paper.pdf" in fake_state["paper_digests"]
+
+
+def test_get_paper_digest_failure_is_not_cached_or_uploaded(fake_state, monkeypatch):
+    class _FlakyLLM:
+        def __init__(self):
+            self.calls = 0
+
+        def invoke(self, prompt):
+            self.calls += 1
+            if self.calls == 1:
+                raise RuntimeError("401 unauthorized")
+            return types.SimpleNamespace(content="recovered digest")
+
+    fake_llm = _FlakyLLM()
+    saved = []
+    monkeypatch.setattr(context, "get_deepseek_llm", lambda *a, **k: fake_llm)
+    monkeypatch.setattr(
+        "services.digests.save_digest_to_cloud",
+        lambda topic, paper, result: saved.append((topic, paper, result)) or True,
+    )
+
+    chunks = [_Chunk(f"paper body chunk {i}", page=i) for i in range(3)]
+    failed = context.get_paper_digest("paper.pdf", chunks, "bad-key", topic_name="t")
+
+    assert "摘要生成失败" in failed["digest"]
+    assert fake_state["paper_digests"] == {}
+    assert saved == []
+
+    recovered = context.get_paper_digest("paper.pdf", chunks, "good-key", topic_name="t")
+    assert recovered["digest"] == "recovered digest"
+    assert fake_llm.calls == 2
+    assert len(saved) == 1
+
+
+def test_build_evidence_pool_retrieved_pages_not_crowded_out_by_digest():
+    # 摘要引用 P1-P12（页码升序后集中在开头），本次检索命中 P19/P20
+    chunks = [
+        _Chunk(
+            f"paper content page {p} part {k}",
+            page=p - 1,
+            chunk_index=(p - 1) * 2 + k,
+            paper="a.pdf",
+        )
+        for p in range(1, 21)
+        for k in range(2)
+    ]
+    digest = "## 关键证据\n" + "\n".join(f"- 结论 [P{p}]" for p in range(1, 13))
+    cited = context.collect_cited_chunks("a.pdf", chunks, digest, max_chunks=12)
+    retrieved = [chunks[18 * 2], chunks[19 * 2 + 1], chunks[18 * 2 + 1]]
+
+    evidence = context.build_evidence_pool(
+        retrieved, cited, chunks, max_pages=8, max_chars_per_page=4000, max_total_chars=30000
+    )
+
+    pages = [d.metadata["page"] + 1 for d in evidence]
+    origins = [d.metadata["evidence_origin"] for d in evidence]
+    # 检索只命中 P19/P20 两个不同页，必须全部进池，不再被摘要前 8 页挤掉
+    assert {19, 20} <= set(pages)
+    assert origins.count("retrieved") == 2
+    assert len(pages) == len(set(pages)) <= 8
+    # 检索页排在证据池前部
+    assert origins[: origins.count("retrieved")] == ["retrieved"] * origins.count("retrieved")
+
+
+def test_build_evidence_pool_gives_unused_cited_slots_back_to_retrieved():
+    chunks = [
+        _Chunk(f"page {p} text", page=p - 1, chunk_index=0, paper="a.pdf") for p in range(1, 11)
+    ]
+    retrieved = [
+        _Chunk("p9", page=8, paper="a.pdf"),
+        _Chunk("p8", page=7, paper="a.pdf"),
+        _Chunk("p7", page=6, paper="a.pdf"),
+        _Chunk("p6", page=5, paper="a.pdf"),
+    ]
+    cited = [_Chunk("p1", page=0, paper="a.pdf"), _Chunk("p2", page=1, paper="a.pdf")]
+
+    evidence = context.build_evidence_pool(retrieved, cited, chunks, max_pages=6)
+
+    pages = [d.metadata["page"] + 1 for d in evidence]
+    assert pages == [9, 8, 7, 6, 1, 2]
+    assert [d.metadata["evidence_origin"] for d in evidence] == [
+        "retrieved",
+        "retrieved",
+        "retrieved",
+        "retrieved",
+        "cited",
+        "cited",
+    ]
+
+
+def test_build_evidence_pool_handles_empty_retrieved_and_budget():
+    chunks = [_Chunk("x" * 100, page=0, paper="a.pdf"), _Chunk("y" * 100, page=1, paper="a.pdf")]
+
+    only_cited = context.build_evidence_pool(
+        [], [_Chunk("p1", page=0, paper="a.pdf")], chunks, max_pages=4
+    )
+    assert len(only_cited) == 1
+    assert only_cited[0].metadata["evidence_origin"] == "cited"
+
+    tight_budget = context.build_evidence_pool(
+        [_Chunk("p1", page=0, paper="a.pdf")],
+        [_Chunk("p2", page=1, paper="a.pdf")],
+        chunks,
+        max_pages=4,
+        max_total_chars=150,
+    )
+    assert len(tight_budget) == 1
+    assert tight_budget[0].metadata["evidence_origin"] == "retrieved"
+    assert (
+        context.build_evidence_pool([_Chunk("p1", page=0, paper="a.pdf")], [], chunks, max_pages=0)
+        == []
+    )

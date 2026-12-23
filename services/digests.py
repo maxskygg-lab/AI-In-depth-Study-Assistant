@@ -11,6 +11,7 @@ import time
 
 import streamlit as st
 
+from .config import PINECONE_API_KEY
 from .embeddings import get_embeddings_model
 from .log import get_logger
 from .vectorstore import (
@@ -24,9 +25,7 @@ logger = get_logger("digests")
 
 
 def _digests_namespace():
-    return "digests-" + hashlib.sha1(
-        f"{get_workspace_id()}:digests".encode()
-    ).hexdigest()[:32]
+    return "digests-" + hashlib.sha1(f"{get_workspace_id()}:digests".encode()).hexdigest()[:32]
 
 
 def digest_vector_id(topic_name, paper):
@@ -81,7 +80,10 @@ def save_digest_to_cloud(topic_name, paper, result):
             idx.upsert(vectors=[(vid, vec, md)], namespace=ns)
         logger.debug(
             "digest_saved ns=%s topic=%s file=%s elapsed_ms=%.0f",
-            ns, topic_name, paper, (time.perf_counter() - started) * 1000,
+            ns,
+            topic_name,
+            paper,
+            (time.perf_counter() - started) * 1000,
         )
         return True
     except Exception as e:
@@ -91,11 +93,15 @@ def save_digest_to_cloud(topic_name, paper, result):
         return False
 
 
-def load_digests_from_cloud():
-    """启动时把云端摘要合并进 session_state['paper_digests']（按论文名 keyed，签名校验复用）。
+def _vector_metadata(vector):
+    md = vector.get("metadata") if isinstance(vector, dict) else getattr(vector, "metadata", None)
+    return dict(md or {})
 
-    返回加载数量；失败不阻塞启动。同一论文名在不同主题下内容不同时签名不同，
-    get_paper_digest 会据签名判断是否复用，不会误用。
+
+def load_digests_from_cloud():
+    """启动时把云端摘要合并进 session_state['paper_digests']，键为 topic::paper。
+
+    返回加载数量；失败不阻塞启动。不同主题下的同名论文分别缓存，互不覆盖。
     """
     started = time.perf_counter()
     try:
@@ -107,23 +113,42 @@ def load_digests_from_cloud():
         cache = st.session_state.setdefault("paper_digests", {})
         loaded = 0
         for v in _fetch_vectors(idx, ids, ns).values():
-            md = dict(getattr(v, "metadata", None) or {})
+            md = _vector_metadata(v)
             if md.get("type") != "paper_digest":
                 continue
+            topic_name = str(md.get("topic") or "")
             paper = str(md.get("file") or "")
-            if not paper:
+            if not topic_name or not paper:
+                continue
+            digest_text = str(md.get("digest") or "")
+            if digest_text.startswith("（摘要生成失败"):
                 continue
             # 不覆盖本会话已生成的更新结果
-            cache.setdefault(paper, _metadata_to_digest(md))
+            cache.setdefault(f"{topic_name}::{paper}", _metadata_to_digest(md))
             loaded += 1
         logger.debug(
             "digests_loaded ns=%s count=%d elapsed_ms=%.0f",
-            ns, loaded, (time.perf_counter() - started) * 1000,
+            ns,
+            loaded,
+            (time.perf_counter() - started) * 1000,
         )
         return loaded
     except Exception as e:
         logger.warning("digests_load_failed error=%s", e)
         return 0
+
+
+def delete_digest_for_paper(topic_name, paper):
+    """删除单篇论文的云端摘要（按确定性 ID 直接删除，无需全表扫描）。"""
+    if not PINECONE_API_KEY:
+        return True
+    try:
+        ns = _digests_namespace()
+        _pinecone_index().delete(ids=[digest_vector_id(topic_name, paper)], namespace=ns)
+        return True
+    except Exception as e:
+        logger.warning("digest_delete_failed topic=%s paper=%s error=%s", topic_name, paper, e)
+        return False
 
 
 def delete_digests_for_topic(topic_name):
@@ -133,9 +158,7 @@ def delete_digests_for_topic(topic_name):
         idx = _pinecone_index()
         vectors = _fetch_vectors(idx, _list_namespace_ids(idx, ns), ns)
         ids = [
-            str(vid)
-            for vid, v in vectors.items()
-            if (v.get("metadata") if isinstance(v, dict) else getattr(v, "metadata", None) or {}).get("topic") == topic_name
+            str(vid) for vid, v in vectors.items() if _vector_metadata(v).get("topic") == topic_name
         ]
         if ids:
             idx.delete(ids=ids, namespace=ns)

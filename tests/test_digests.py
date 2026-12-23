@@ -74,7 +74,7 @@ def test_load_digests_from_cloud_restores_session_cache(fake_state, monkeypatch)
     loaded = digests.load_digests_from_cloud()
 
     assert loaded == 1
-    cached = fake_state["paper_digests"]["paper.pdf"]
+    cached = fake_state["paper_digests"]["topic::paper.pdf"]
     assert cached["signature"] == "sig123"
     assert cached["digest"] == "摘要正文"
     assert cached["pages"] == [1, 3]
@@ -82,7 +82,9 @@ def test_load_digests_from_cloud_restores_session_cache(fake_state, monkeypatch)
 
 
 def test_load_digests_does_not_override_fresher_session_result(fake_state, monkeypatch):
-    fake_state["paper_digests"] = {"paper.pdf": {"signature": "newer", "digest": "本会话新结果"}}
+    fake_state["paper_digests"] = {
+        "topic::paper.pdf": {"signature": "newer", "digest": "本会话新结果"}
+    }
     monkeypatch.setattr(digests, "get_workspace_id", lambda: "ws")
     monkeypatch.setattr(digests, "_pinecone_index", lambda: _Index())
     monkeypatch.setattr(digests, "_list_namespace_ids", lambda idx, ns: ["v1"])
@@ -91,14 +93,42 @@ def test_load_digests_does_not_override_fresher_session_result(fake_state, monke
         "_fetch_vectors",
         lambda idx, ids, ns: {
             "v1": types.SimpleNamespace(
-                metadata={"type": "paper_digest", "file": "paper.pdf", "signature": "older"}
+                metadata={
+                    "type": "paper_digest",
+                    "topic": "topic",
+                    "file": "paper.pdf",
+                    "signature": "older",
+                }
             ),
         },
     )
 
     digests.load_digests_from_cloud()
 
-    assert fake_state["paper_digests"]["paper.pdf"]["signature"] == "newer"
+    assert fake_state["paper_digests"]["topic::paper.pdf"]["signature"] == "newer"
+
+
+def test_load_digests_keeps_same_filename_in_different_topics_separate(fake_state, monkeypatch):
+    fake_state["paper_digests"] = {}
+    monkeypatch.setattr(digests, "get_workspace_id", lambda: "ws")
+    monkeypatch.setattr(digests, "_pinecone_index", lambda: _Index())
+    monkeypatch.setattr(digests, "_list_namespace_ids", lambda idx, ns: ["v1", "v2"])
+    monkeypatch.setattr(
+        digests,
+        "_fetch_vectors",
+        lambda idx, ids, ns: {
+            "v1": {
+                "metadata": {"type": "paper_digest", "topic": "t1", "file": "p.pdf", "digest": "A"}
+            },
+            "v2": {
+                "metadata": {"type": "paper_digest", "topic": "t2", "file": "p.pdf", "digest": "B"}
+            },
+        },
+    )
+
+    assert digests.load_digests_from_cloud() == 2
+    assert fake_state["paper_digests"]["t1::p.pdf"]["digest"] == "A"
+    assert fake_state["paper_digests"]["t2::p.pdf"]["digest"] == "B"
 
 
 def test_delete_digests_for_topic_only_removes_that_topic(fake_state, monkeypatch):
@@ -136,6 +166,30 @@ def test_save_digest_to_cloud_handles_failure(fake_state, monkeypatch):
 
     monkeypatch.setattr(digests, "_pinecone_index", _boom)
     assert digests.save_digest_to_cloud("topic", "paper.pdf", _result()) is False
+
+
+def test_load_digests_skips_legacy_failed_fallback_entries(fake_state, monkeypatch):
+    fake_state["paper_digests"] = {}
+    monkeypatch.setattr(digests, "get_workspace_id", lambda: "ws")
+    monkeypatch.setattr(digests, "_pinecone_index", lambda: _Index())
+    monkeypatch.setattr(digests, "_list_namespace_ids", lambda idx, ns: ["bad"])
+    monkeypatch.setattr(
+        digests,
+        "_fetch_vectors",
+        lambda idx, ids, ns: {
+            "bad": {
+                "metadata": {
+                    "type": "paper_digest",
+                    "topic": "accept",
+                    "file": "p.pdf",
+                    "digest": "（摘要生成失败，以下为代表性原文摘录）\n[P1] ...",
+                }
+            }
+        },
+    )
+
+    assert digests.load_digests_from_cloud() == 0
+    assert fake_state["paper_digests"] == {}
 
 
 def test_load_digests_from_cloud_handles_failure(fake_state, monkeypatch):
