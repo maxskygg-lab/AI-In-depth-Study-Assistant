@@ -50,7 +50,6 @@ defaults = {
     "chat_history": [],
     "topics": {"default_topic": {"files": [], "chunks": [], "db": None}},
     "active_topic": "default_topic",
-    "selected_scope": "🌐 对比所有论文",
     "notes": [],
     "pending_note": None,
     "notes_synced": False,  # 本次会话是否已从云端拉取过笔记

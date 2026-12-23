@@ -1,0 +1,14 @@
+{
+  "k": 5,
+  "questions": 40,
+  "before": {
+    "recall": 0.025,
+    "mrr": 0.025,
+    "tokenization": "char"
+  },
+  "after": {
+    "recall": 0.6333333333333333,
+    "mrr": 0.5320833333333334,
+    "tokenization": "word"
+  }
+}

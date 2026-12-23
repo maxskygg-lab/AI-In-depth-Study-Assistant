@@ -459,9 +459,7 @@ def render_search_tab(user_api_key, ss_api_key):
 
                     # 保留文件路径，而不是将几百兆数据塞进内存变量
                     st.session_state.ready_zip_path = temp_zip_path
-                    st.session_state.ready_zip_name = (
-                        f"ArXiv_PDFs_{dl_start}to{dl_end}_{datetime.now().strftime('%m%d_%H%M')}.zip"
-                    )
+                    st.session_state.ready_zip_name = f"ArXiv_PDFs_{dl_start}to{dl_end}_{datetime.now().strftime('%m%d_%H%M')}.zip"
                     # ==========================
                     # ==========================
 

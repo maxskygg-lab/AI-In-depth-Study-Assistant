@@ -29,6 +29,15 @@ def _persist_topics(removed=None):
     save_topics_to_cloud(removed=removed)
 
 
+def _clear_local_topic_caches(topic_name):
+    for key in ("paper_manifests", "paper_digests"):
+        cache = st.session_state.get(key)
+        if isinstance(cache, dict):
+            prefix = f"{topic_name}::"
+            for k in [k for k in cache if k.startswith(prefix)]:
+                cache.pop(k, None)
+
+
 def render_sidebar(user_api_key, ss_api_key):
     with st.sidebar:
         st.markdown(
@@ -68,7 +77,6 @@ def render_sidebar(user_api_key, ss_api_key):
         chosen = st.selectbox("当前主题", tnames, index=aidx)
         if chosen != st.session_state.active_topic:
             st.session_state.active_topic = chosen
-            st.session_state.selected_scope = "🌐 对比所有论文"
             _persist_topics()
             st.rerun()
 
@@ -85,7 +93,9 @@ def render_sidebar(user_api_key, ss_api_key):
                     st.rerun()
 
         if len(st.session_state.topics) > 1:
-            allow_delete = confirm_destructive("我确认删除当前主题及其云端数据", "confirm_topic_delete")
+            allow_delete = confirm_destructive(
+                "我确认删除当前主题及其云端数据", "confirm_topic_delete"
+            )
             if st.button(f"🗑️ 删除「{st.session_state.active_topic}」", disabled=not allow_delete):
                 deleted = st.session_state.active_topic
                 # 先清云端数据；失败则保留主题，否则会被「发现已有主题」重新扫回来
@@ -96,6 +106,7 @@ def render_sidebar(user_api_key, ss_api_key):
                     st.session_state.active_topic = list(st.session_state.topics.keys())[0]
                     drop_topic_chat_history(deleted)
                     delete_digests_for_topic(deleted)  # 摘要缓存可再生，尽力清理，不阻塞删除
+                    _clear_local_topic_caches(deleted)
                     _persist_topics(removed=[deleted])
                     st.rerun()
 
@@ -171,7 +182,11 @@ def render_sidebar(user_api_key, ss_api_key):
                         st.error("云端切片清空失败，请稍后重试。")
                         st.rerun()
                 ts["files"], ts["chunks"], ts["db"] = [], [], None
-                drop_topic_chat_history(st.session_state.active_topic)
+                cleared_topic = st.session_state.active_topic
+                drop_topic_chat_history(cleared_topic)
+                _clear_local_topic_caches(cleared_topic)
+                delete_manifests_for_topic(cleared_topic)
+                delete_digests_for_topic(cleared_topic)
                 st.rerun()
 
         st.markdown("---")
