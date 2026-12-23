@@ -1,3 +1,4 @@
+import json
 import types
 
 from langchain_core.documents import Document
@@ -268,3 +269,93 @@ def test_all_scope_digest_limited_to_top3_papers_unless_survey():
         ss_fetch_fn=lambda *a, **k: None,
     )
     assert len(seen[-1]) == 4
+
+
+def test_cross_paper_comparative_uses_subqueries_and_rrf_groups():
+    docs = _chunks(n=6, papers=("p1.pdf", "p2.pdf"))
+
+    def retrieve(query, target, db, kwargs, cache_key, cross_paper=False):
+        retrieve.calls.append((query, cross_paper, kwargs.get("filter")))
+        if query == "global question":
+            # 原全局检索只命中 p1 的页，RRF 后仍需与子查询融合且保持每篇轮转
+            return [d for d in target if d.metadata["source_paper"] == "p1.pdf"][:5]
+        if query == "p1 sub":
+            return [d for d in docs if d.metadata["source_paper"] == "p1.pdf"][::-1][:5]
+        if query == "p2 sub":
+            return [d for d in docs if d.metadata["source_paper"] == "p2.pdf"][2:7]
+        return []
+
+    retrieve.calls = []
+
+    def factory(api_key, temperature=0.3):
+        class _L:
+            def invoke(self, messages):
+                content = messages[-1]["content"] if isinstance(messages, list) else messages
+                assert "comparative" in content
+                return types.SimpleNamespace(
+                    content=json.dumps(
+                        {"comparative": True, "subqueries": ["p1 sub", "p2 sub"]},
+                        ensure_ascii=False,
+                    )
+                )
+
+            def stream(self, messages):
+                yield types.SimpleNamespace(content="对比结论 [S1]")
+
+        return _L()
+
+    result = qa.run_qa(
+        "global question",
+        paper="",
+        papers=["p1.pdf", "p2.pdf"],
+        chunks=docs,
+        api_key="k",
+        retrieve_fn=retrieve,
+        llm_factory=factory,
+        digest_fn=lambda *a, **k: {},
+        ss_fetch_fn=lambda *a, **k: None,
+    )
+
+    assert result.retrieval_queries == ["global question", "p1 sub", "p2 sub"]
+    subq_calls = [c for c in retrieve.calls if c[0] in ("p1 sub", "p2 sub")]
+    assert subq_calls == [
+        ("p1 sub", False, {"source_paper": "p1.pdf"}),
+        ("p2 sub", False, {"source_paper": "p2.pdf"}),
+    ]
+    front = {(ev.paper, ev.page) for ev in result.evidence[:4]}
+    assert {p for p, _ in front} == {"p1.pdf", "p2.pdf"}
+
+
+def test_cross_paper_non_comparative_or_bad_json_falls_back_to_global_only():
+    docs = _chunks(n=4, papers=("p1.pdf", "p2.pdf"))
+    retrieve = _fake_retrieve(docs)
+
+    for planner_reply in (
+        json.dumps({"comparative": False, "subqueries": []}),
+        "not json at all",
+    ):
+        retrieve.calls.clear()
+
+        def factory(api_key, temperature=0.3, reply=planner_reply):
+            class _L:
+                def invoke(self, messages):
+                    return types.SimpleNamespace(content=reply)
+
+                def stream(self, messages):
+                    yield types.SimpleNamespace(content="答案 [S1]")
+
+            return _L()
+
+        result = qa.run_qa(
+            "库内某具体数值是多少",
+            paper="",
+            papers=["p1.pdf", "p2.pdf"],
+            chunks=docs,
+            api_key="k",
+            retrieve_fn=retrieve,
+            llm_factory=factory,
+            digest_fn=lambda *a, **k: {},
+            ss_fetch_fn=lambda *a, **k: None,
+        )
+        assert result.retrieval_queries == ["库内某具体数值是多少"]
+        assert retrieve.calls == [("库内某具体数值是多少", True)]

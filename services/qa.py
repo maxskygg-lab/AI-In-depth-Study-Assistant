@@ -4,6 +4,8 @@
 """
 
 import inspect
+import json
+import re
 import time
 from dataclasses import dataclass, field
 from datetime import date
@@ -234,6 +236,70 @@ def _interleave_merge(doc_lists, limit=None):
     return merged
 
 
+def _rrf_merge_lists(lists, limit=15, rrf_k=60):
+    """对多个排序列表按 _chunk_key 做 RRF 融合。"""
+    scores = {}
+    docs_by_key = {}
+    for lst in lists:
+        for rank, doc in enumerate(lst):
+            key = _chunk_key(doc)
+            docs_by_key[key] = doc
+            scores[key] = scores.get(key, 0.0) + 1.0 / (rank + 1 + rrf_k)
+    ordered = sorted(
+        scores,
+        key=lambda k: (-scores[k], str(k[0] or ""), k[1] or 0, k[2] or 0),
+    )
+    return [docs_by_key[k] for k in ordered[:limit]]
+
+
+def _round_robin_by_paper(groups, paper_order, limit=15):
+    pools = {p: list(groups.get(p, [])) for p in paper_order}
+    out = []
+    while len(out) < limit:
+        progressed = False
+        for p in paper_order:
+            if pools[p] and len(out) < limit:
+                out.append(pools[p].pop(0))
+                progressed = True
+        if not progressed:
+            break
+    return out
+
+
+def _plan_cross_subqueries(question, papers, api_key, llm_factory):
+    """跨论文范围下用低温 LLM 判断是否比较题并拆每篇子查询；任何异常都回退为空。"""
+    if len(papers) < 2 or not api_key:
+        return []
+    titles = "\n".join(f"- {p}" for p in papers[:8])
+    prompt = (
+        "你是学术检索助手。用户在一个包含以下论文的文献库中提问：\n"
+        f"{titles}\n\n"
+        "请判断该问题是否需要对比/综合多篇论文（而非只查某一篇的具体细节）。\n"
+        "输出严格 JSON，不要多余文字：\n"
+        '{"comparative": true/false, "subqueries": ["针对第一篇论文的英文检索式", "针对第二篇论文的英文检索式"]}\n'
+        "要求：comparative=false 时 subqueries 为空数组；comparative=true 时按上面论文顺序给出检索式，"
+        "每条结合对应论文的研究对象/主题词和用户问的具体维度（如 conclusion、method、sample size 等），"
+        "每条 6~18 个英文词，只输出关键词短语不要完整长句。\n\n"
+        f"用户问题：{question}"
+    )
+    try:
+        llm = llm_factory(api_key, temperature=0.0)
+        resp = llm.invoke([{"role": "user", "content": prompt}])
+        raw = (getattr(resp, "content", str(resp)) or "").strip()
+        match = re.search(r"\{.*\}", raw, re.S)
+        if not match:
+            return []
+        data = json.loads(match.group(0))
+        if not data.get("comparative"):
+            return []
+        subs = [str(s).strip() for s in (data.get("subqueries") or []) if str(s).strip()]
+        if len(subs) < 2:
+            return []
+        return list(zip(papers, subs))
+    except Exception:
+        return []
+
+
 def _call_digest_fn(digest_fn, papers, chunks, api_key, ss_key, topic_name):
     kwargs = {"with_meta": True}
     try:
@@ -452,6 +518,35 @@ def stream_qa(
         for q in retrieval_queries
     ]
     docs = _interleave_merge(doc_lists)
+
+    if cross_paper and mode == "chat" and len(papers) >= 2 and api_key:
+        subq_pairs = _plan_cross_subqueries(question, papers, api_key, llm_factory)
+        if subq_pairs:
+            groups = {}
+            for p, sq in subq_pairs:
+                p_target = [c for c in target_chunks if c.metadata.get("source_paper") == p]
+                sub_docs = _retrieve_one(
+                    retrieve_fn,
+                    sq,
+                    p_target,
+                    db,
+                    {"k": 15, "filter": {"source_paper": p}},
+                    f"{scope_key}:subq:{p}",
+                    False,
+                )
+                g_by_p = [d for d in docs if d.metadata.get("source_paper") == p]
+                groups[p] = _rrf_merge_lists([g_by_p, sub_docs], limit=15)
+            ordered_papers = []
+            for d in docs:
+                src = d.metadata.get("source_paper")
+                if src in groups and src not in ordered_papers:
+                    ordered_papers.append(src)
+            for p in groups:
+                if p not in ordered_papers:
+                    ordered_papers.append(p)
+            limit = int(search_kwargs.get("k") or 15)
+            docs = _round_robin_by_paper(groups, ordered_papers, limit=limit)
+            retrieval_queries.extend(sq for _, sq in subq_pairs)
 
     if mode == "deep_dive":
         section_lists = [
