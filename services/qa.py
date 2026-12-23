@@ -377,16 +377,6 @@ def _build_system_prompt(
     deep_dive_focus=None,
 ):
     rules = _common_rules()
-    if mode == "completeness":
-        return (
-            "用户请求资料完整性体检。以下是系统代码生成的确定性页级体检报告。\n"
-            + rules
-            + "5. 只根据体检报告回答，不编造报告中没有的页码。\n"
-            "6. 明确区分：页级索引是否完整、摘要引用页是否有原文、论文本身是否未报告某项。\n"
-            "7. 给出实用结论：当前资料能否支撑结构化对比/具体问答；若有空页或低质量页，建议 OCR 或重传。\n\n"
-            f"### 页级体检报告\n{manifest_report}"
-        )
-
     if mode == "deep_dive":
         base = (
             f"你是一名资深学术审稿人，正在对论文《{paper}》做单篇深度解读。\n"
@@ -480,39 +470,19 @@ def stream_qa(
     timings = {}
     started_total = time.perf_counter()
 
-    # 1. 资料体检：确定性页级报告为主，不让检索证据干扰
+    # 1. 资料体检：纯代码直出确定性页级报告，不走 LLM，避免把「无检索证据」误报成资料不可用
     if mode == "completeness":
         report_papers = [paper] if paper else papers
         yield {"type": "stage", "stage": "manifest", "label": "正在核对页级索引与缺失页清单…"}
         t0 = time.perf_counter()
         manifest_report = manifest_report_fn(report_papers, chunks, {}, manifests or {}, topic_name)
+        answer = f"### 资料完整性体检报告（共 {len(report_papers)} 篇）\n\n{manifest_report}"
         timings["manifest"] = (time.perf_counter() - t0) * 1000
-
-        yield {"type": "stage", "stage": "llm", "label": "正在整理资料体检结论…"}
-        sys_prompt = _build_system_prompt(
-            "completeness", question, paper, "", "", manifest_report, EvidenceLedger([])
-        )
-        t0 = time.perf_counter()
-        raw_parts = []
-        try:
-            llm = llm_factory(api_key, temperature=0.0)
-            for piece in _stream_llm_text(
-                llm,
-                [{"role": "system", "content": sys_prompt}, {"role": "user", "content": question}],
-            ):
-                raw_parts.append(piece)
-                yield {"type": "delta", "text": piece}
-        except Exception:
-            raw_parts = [manifest_report]
-        timings["llm"] = (time.perf_counter() - t0) * 1000
         timings["total"] = (time.perf_counter() - started_total) * 1000
-        raw_answer = "".join(raw_parts)
-        checked = EvidenceLedger([]).validate_citations(raw_answer)
+        yield {"type": "delta", "text": answer}
         result = QAResult(
-            answer=checked["text"],
-            raw_answer=raw_answer,
-            raw_citations=checked["raw_citations"],
-            invalid_citations_removed=checked["invalid_citations_removed"],
+            answer=answer,
+            raw_answer=answer,
             timings=timings,
             mode=mode,
             manifest_report=manifest_report,

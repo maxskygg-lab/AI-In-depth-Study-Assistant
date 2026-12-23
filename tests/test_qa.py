@@ -155,9 +155,10 @@ def test_completeness_mode_uses_manifest_report_without_retrieval():
     )
 
     assert retrieve.calls == []
+    assert calls == []  # 体检报告纯代码直出，不调用 LLM
     assert result.evidence == []
-    assert result.invalid_citations_removed == ["S1"]  # 体检账本为空，模型编的 S1 被剔除
-    assert "S1" not in result.answer
+    assert "[S1]" not in result.answer
+    assert "总页数 12" in result.answer
     assert "总页数 12" in result.manifest_report
 
 
