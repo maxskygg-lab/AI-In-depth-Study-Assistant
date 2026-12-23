@@ -266,20 +266,41 @@ def _round_robin_by_paper(groups, paper_order, limit=15):
     return out
 
 
+def _match_subquery_paper(raw_name, papers):
+    """把 LLM 返回的论文标识匹配回 papers 列表中的真实文件名；匹配不到返回 None。"""
+    name = str(raw_name or "").strip().lower()
+    if not name:
+        return None
+    for p in papers:
+        if p.lower() == name:
+            return p
+    for p in papers:
+        stem = re.sub(r"\.pdf$", "", p.lower())
+        key = stem[:24]
+        if key and (key in name or (len(name) >= 8 and name in stem)):
+            return p
+    if name.isdigit() and 1 <= int(name) <= len(papers):
+        return papers[int(name) - 1]
+    return None
+
+
 def _plan_cross_subqueries(question, papers, api_key, llm_factory):
-    """跨论文范围下用低温 LLM 判断是否比较题并拆每篇子查询；任何异常都回退为空。"""
+    """跨论文范围下用低温 LLM 判断是否比较题并按论文文件名配对子查询；异常回退为空。"""
     if len(papers) < 2 or not api_key:
         return []
-    titles = "\n".join(f"- {p}" for p in papers[:8])
+    pool = list(papers[:8])
+    titles = "\n".join(f"- {p}" for p in pool)
     prompt = (
         "你是学术检索助手。用户在一个包含以下论文的文献库中提问：\n"
         f"{titles}\n\n"
         "请判断该问题是否需要对比/综合多篇论文（而非只查某一篇的具体细节）。\n"
         "输出严格 JSON，不要多余文字：\n"
-        '{"comparative": true/false, "subqueries": ["针对第一篇论文的英文检索式", "针对第二篇论文的英文检索式"]}\n'
-        "要求：comparative=false 时 subqueries 为空数组；comparative=true 时按上面论文顺序给出检索式，"
-        "每条结合对应论文的研究对象/主题词和用户问的具体维度（如 conclusion、method、sample size 等），"
-        "每条 6~18 个英文词，只输出关键词短语不要完整长句。\n\n"
+        '{"comparative": true/false, "items": [{"paper": "上面论文的完整文件名（原样照抄）", "query": "该论文的英文检索式"}]}\n'
+        "要求：comparative=false 时 items 为空数组；comparative=true 时每个参与对比的论文各给一条 item，"
+        "paper 字段必须原样照抄上面的完整文件名（即使问题先提第二篇再提第一篇，也要按内容归到正确的论文）。\n"
+        "每条 query 结合该论文的研究对象/主题词和用户问的具体维度（如 conclusion、method、sample size 等），"
+        "6~18 个英文词的关键词短语、不写完整长句；原问题中属于该论文的数字（如 171、57、18）"
+        "和专有名词/缩写（如 CodeHelp、ChatGPT）必须原样保留，不得改写成英文单词。\n\n"
         f"用户问题：{question}"
     )
     try:
@@ -292,10 +313,22 @@ def _plan_cross_subqueries(question, papers, api_key, llm_factory):
         data = json.loads(match.group(0))
         if not data.get("comparative"):
             return []
+        pairs, seen = [], set()
+        for item in data.get("items") or []:
+            if not isinstance(item, dict):
+                continue
+            p = _match_subquery_paper(item.get("paper"), pool)
+            q = str(item.get("query") or "").strip()
+            if p and q and p not in seen:
+                seen.add(p)
+                pairs.append((p, q))
+        if len(pairs) >= 2:
+            return pairs
+        # 兼容未按 items 格式返回的旧结构；按位置配对仅作兜底
         subs = [str(s).strip() for s in (data.get("subqueries") or []) if str(s).strip()]
-        if len(subs) < 2:
-            return []
-        return list(zip(papers, subs))
+        if len(subs) >= 2:
+            return list(zip(pool, subs))
+        return []
     except Exception:
         return []
 

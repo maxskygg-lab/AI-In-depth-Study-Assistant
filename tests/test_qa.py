@@ -294,7 +294,13 @@ def test_cross_paper_comparative_uses_subqueries_and_rrf_groups():
                 assert "comparative" in content
                 return types.SimpleNamespace(
                     content=json.dumps(
-                        {"comparative": True, "subqueries": ["p1 sub", "p2 sub"]},
+                        {
+                            "comparative": True,
+                            "items": [
+                                {"paper": "p1.pdf", "query": "p1 sub"},
+                                {"paper": "p2.pdf", "query": "p2 sub"},
+                            ],
+                        },
                         ensure_ascii=False,
                     )
                 )
@@ -324,6 +330,69 @@ def test_cross_paper_comparative_uses_subqueries_and_rrf_groups():
     ]
     front = {(ev.paper, ev.page) for ev in result.evidence[:4]}
     assert {p for p, _ in front} == {"p1.pdf", "p2.pdf"}
+
+
+def test_cross_paper_subqueries_bind_to_paper_not_mention_order():
+    """问题先提第二篇再提第一篇时，子查询必须按 paper 字段归组，不能按列表位置错配。"""
+    docs = _chunks(n=6, papers=("p1.pdf", "p2.pdf"))
+
+    def retrieve(query, target, db, kwargs, cache_key, cross_paper=False):
+        paper = (kwargs.get("filter") or {}).get("source_paper")
+        pool = [c for c in docs if not paper or c.metadata["source_paper"] == paper]
+        # 让 p2 的子查询结果排在对应组最前，验证组归属
+        return pool[::-1][:5] if query == "p2 pretest sub" else pool[:5]
+
+    def factory(api_key, temperature=0.3):
+        class _L:
+            def invoke(self, messages):
+                return types.SimpleNamespace(
+                    content=json.dumps(
+                        {
+                            "comparative": True,
+                            "items": [
+                                {"paper": "p2.pdf", "query": "p2 pretest sub"},
+                                {"paper": "p1.pdf", "query": "p1 exam sub"},
+                            ],
+                        }
+                    )
+                )
+
+            def stream(self, messages):
+                yield types.SimpleNamespace(content="答案 [S1]")
+
+        return _L()
+
+    pairs = qa._plan_cross_subqueries(
+        "第二篇的前测做什么？另外第一篇考试争论什么？",
+        ["p1.pdf", "p2.pdf"],
+        "k",
+        factory,
+    )
+    assert pairs == [("p2.pdf", "p2 pretest sub"), ("p1.pdf", "p1 exam sub")]
+
+    result = qa.run_qa(
+        "第二篇的前测做什么？另外第一篇考试争论什么？",
+        paper="",
+        papers=["p1.pdf", "p2.pdf"],
+        chunks=docs,
+        api_key="k",
+        retrieve_fn=retrieve,
+        llm_factory=factory,
+        digest_fn=lambda *a, **k: {},
+        ss_fetch_fn=lambda *a, **k: None,
+    )
+    assert "p2 pretest sub" in result.retrieval_queries
+    assert "p1 exam sub" in result.retrieval_queries
+    # p2 组内部首条来自 p2 pretest sub 逆序结果（page=5），且轮转位置在组首
+    assert result.evidence[0].paper == "p2.pdf" or result.evidence[1].paper == "p2.pdf"
+
+
+def test_match_subquery_paper_fuzzy_and_rejects_unknown():
+    pool = ["1_The Robots are Here.pdf", "2_Robotic Telescopes in Education.pdf"]
+    assert qa._match_subquery_paper("2_Robotic Telescopes in Education.pdf", pool) == pool[1]
+    assert qa._match_subquery_paper("2_robotic telescopes", pool) == pool[1]
+    assert qa._match_subquery_paper("2", pool) == pool[1]
+    assert qa._match_subquery_paper("unknown paper.pdf", pool) is None
 
 
 def test_cross_paper_non_comparative_or_bad_json_falls_back_to_global_only():
