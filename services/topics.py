@@ -8,7 +8,7 @@ import streamlit as st
 from .config import PINECONE_API_KEY
 from .embeddings import get_embeddings_model
 from .log import get_logger
-from .vectorstore import _pinecone_index, _vector_id, get_workspace_id
+from .vectorstore import _pinecone_index, _vector_id, get_workspace_id, make_namespace
 
 logger = get_logger("topics")
 
@@ -182,7 +182,7 @@ def discover_topics_from_cloud():
         found = set()
         for ns in namespaces or {}:
             name = ns if isinstance(ns, str) else getattr(ns, "name", "")
-            if not name or name.startswith("notes-") or name.startswith("topics-"):
+            if not name or name.startswith(("notes-", "topics-", "manifests-", "digests-")):
                 continue
             ids = _sample_namespace_ids(idx, name)
             if not ids:
@@ -194,7 +194,8 @@ def discover_topics_from_cloud():
             items = vectors.values() if isinstance(vectors, dict) else (vectors or [])
             for item in items:
                 topic = str(_metadata_of(item).get("topic") or "").strip()
-                if topic:
+                # 只认领当前工作区推导出的 namespace，防跨用户串号与已删主题复活
+                if topic and make_namespace(topic) == name:
                     found.add(topic)
 
         _add_topics(found)

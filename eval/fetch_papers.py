@@ -40,18 +40,22 @@ def main():
         docs = load_pdf_documents(path, file_name, TOPIC)
         chunks, dropped = split_documents_with_stats(docs)
         pages = sorted({int(c.metadata.get("page", 0)) + 1 for c in chunks})
-        print(f"  页 {pages[0] if pages else '?'}–{pages[-1] if pages else '?'} | "
-              f"{len(chunks)} 切片 | 丢弃 {dropped}")
+        print(
+            f"  页 {pages[0] if pages else '?'}–{pages[-1] if pages else '?'} | "
+            f"{len(chunks)} 切片 | 丢弃 {dropped}"
+        )
         if not chunks:
             print("  无可提取文字（可能是扫描版），跳过")
             continue
         for c in chunks:
-            all_chunks.append({
-                "paper": c.metadata.get("source_paper"),
-                "page": int(c.metadata.get("page", 0)) + 1,
-                "chunk_index": c.metadata.get("chunk_index"),
-                "text": c.page_content,
-            })
+            all_chunks.append(
+                {
+                    "paper": c.metadata.get("source_paper"),
+                    "page": int(c.metadata.get("page", 0)) + 1,
+                    "chunk_index": c.metadata.get("chunk_index"),
+                    "text": c.page_content,
+                }
+            )
 
     out = ROOT / args.out
     out.parent.mkdir(parents=True, exist_ok=True)

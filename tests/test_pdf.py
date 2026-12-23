@@ -103,10 +103,29 @@ def test_remove_paper_deletes_cloud_before_local(fake_state, monkeypatch):
     t["db"] = types.SimpleNamespace(
         delete=lambda filter=None, **kwargs: order.append(("cloud", filter))
     )
+    fake_state["paper_manifests"] = {
+        "topic::p.pdf": {"total_pages": 3},
+        "topic::q.pdf": {"total_pages": 2},
+    }
+    fake_state["paper_digests"] = {
+        "topic::p.pdf": {"digest": "old"},
+        "other::p.pdf": {"digest": "keep"},
+    }
+    cloud_deleted = []
+    monkeypatch.setattr(
+        pdf, "delete_manifest_for_paper", lambda topic, f: cloud_deleted.append(("m", topic, f))
+    )
+    monkeypatch.setattr(
+        pdf, "delete_digest_for_paper", lambda topic, f: cloud_deleted.append(("d", topic, f))
+    )
 
     assert pdf.remove_paper_from_topic("topic", "p.pdf") is True
     assert t["files"] == ["q.pdf"]
     assert t["chunks"] == []
+    assert set(fake_state["paper_manifests"]) == {"topic::q.pdf"}
+    assert set(fake_state["paper_digests"]) == {"other::p.pdf"}
+    assert ("m", "topic", "p.pdf") in cloud_deleted
+    assert ("d", "topic", "p.pdf") in cloud_deleted
 
 
 def test_process_skips_pdf_already_ingested_under_another_name(fake_state, monkeypatch, tmp_path):
@@ -164,7 +183,8 @@ def test_process_rejects_pdf_without_text(fake_state, monkeypatch, tmp_path):
     empty_pdf.write_bytes(b"%PDF-1.4")
 
     assert (
-        pdf.process_and_add_to_topic(str(empty_pdf), "empty.pdf", "key", topic_name="topic") is False
+        pdf.process_and_add_to_topic(str(empty_pdf), "empty.pdf", "key", topic_name="topic")
+        is False
     )
     assert len(errors) == 1
     assert "未能提取到任何文字" in errors[0]

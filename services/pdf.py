@@ -10,7 +10,8 @@ import streamlit as st
 
 from .config import PINECONE_API_KEY
 from .log import get_logger
-from .manifests import save_manifest_to_cloud
+from .digests import delete_digest_for_paper
+from .manifests import delete_manifest_for_paper, save_manifest_to_cloud
 from .utils import get_pure_arxiv_id
 from .vectorstore import get_vectorstore, make_namespace
 
@@ -275,6 +276,13 @@ def remove_paper_from_topic(topic_name, file_name):
     t["chunks"] = [c for c in t["chunks"] if c.metadata.get("source_paper") != file_name]
     if file_name in t["files"]:
         t["files"].remove(file_name)
+    # 同步失效本地与云端的页级清单、结构化摘要，避免重传同名新文件时命中旧缓存
+    manifests_cache = st.session_state.get("paper_manifests") or {}
+    manifests_cache.pop(manifest_key(topic_name, file_name), None)
+    digests_cache = st.session_state.get("paper_digests") or {}
+    digests_cache.pop(f"{topic_name}::{file_name}", None)
+    delete_manifest_for_paper(topic_name, file_name)
+    delete_digest_for_paper(topic_name, file_name)
     logger.info("paper_removed topic=%s file=%s", topic_name, file_name)
     return True
 

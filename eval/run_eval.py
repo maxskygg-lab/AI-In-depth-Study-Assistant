@@ -23,8 +23,13 @@ if str(ROOT) not in sys.path:
 
 import streamlit as st  # noqa: E402
 
-from eval.metrics import average, citation_hit, expected_keys, mrr, page_recall  # noqa: E402
-from services.context import expand_to_pages  # noqa: E402
+from eval.metrics import (  # noqa: E402
+    evaluate_retrieved,
+    expected_keys,
+    file_sha256,
+    summarize_rows,
+)
+from services.evidence import build_evidence_pool  # noqa: E402
 from services.retrieval import hybrid_retrieve  # noqa: E402
 from services.vectorstore import (  # noqa: E402
     make_namespace,
@@ -58,9 +63,7 @@ def prepare_topic(topic):
 def retrieve_for(item, topic_data, k):
     paper = str(item.get("paper") or "").strip()
     if paper:
-        target_chunks = [
-            c for c in topic_data["chunks"] if c.metadata.get("source_paper") == paper
-        ]
+        target_chunks = [c for c in topic_data["chunks"] if c.metadata.get("source_paper") == paper]
         search_kwargs = {"k": 20, "filter": {"source_paper": paper}}
     else:
         target_chunks = topic_data["chunks"]
@@ -74,17 +77,18 @@ def retrieve_for(item, topic_data, k):
         cache_key=f"eval:{item.get('topic')}:{paper}",
         cross_paper=not paper,
     )
-    pages = expand_to_pages(
+    pages = build_evidence_pool(
         docs,
+        [],
         target_chunks,
         max_pages=8,
         max_chars_per_page=4000,
         max_total_chars=30000,
     )
-    return docs[:k], pages
+    return docs, pages
 
 
-def evaluate(dataset, topic, k, out_path=None):
+def evaluate(dataset, topic, k, out_path=None, dataset_path=None):
     topic_data = prepare_topic(topic)
     print(f"topic={topic} namespace={make_namespace(topic)}")
     print(f"papers={len(topic_data['files'])} chunks={len(topic_data['chunks'])}")
@@ -93,45 +97,38 @@ def evaluate(dataset, topic, k, out_path=None):
 
     rows = []
     for item in dataset:
+        negative = bool(item.get("negative")) or not item.get("expected")
         expected = expected_keys(item.get("expected"))
-        if not expected:
-            print(f"跳过 {item.get('id')}：缺少 expected 证据页")
-            continue
         docs, pages = retrieve_for(item, topic_data, k)
-        retrieved_pages = {
-            (d.metadata.get("source_paper"), d.metadata.get("page")) for d in pages
-        }
         row = {
             "id": item.get("id") or "",
             "paper": item.get("paper") or "",
-            "recall_at_k": page_recall(docs, expected),
-            "mrr": mrr(docs, expected),
-            "page_recall": page_recall(pages, expected),
-            "citation_hit": citation_hit(pages, expected),
-            "retrieved_pages": len(retrieved_pages),
+            **evaluate_retrieved(docs, pages, expected, k=k, negative=negative),
+            "retrieved_pages": len(pages),
         }
         rows.append(row)
-        print(
-            f"{row['id']:<16} recall@{k}={row['recall_at_k']:.2f} mrr={row['mrr']:.2f} "
-            f"page_recall={row['page_recall']:.2f} citation_hit={row['citation_hit']}"
-        )
+        if negative:
+            print(f"{row['id']:<16} 负样本题（检索指标不计入均值）")
+        else:
+            print(
+                f"{row['id']:<16} recall@{k}={row['recall_at_k']:.2f} mrr={row['mrr']:.2f} "
+                f"page_recall={row['page_recall']:.2f} any_hit={row['any_page_hit']} "
+                f"full_hit={row['full_page_hit']}"
+            )
 
-    if not rows:
-        raise SystemExit("题集里没有可评测的题目。")
+    if not any(not r["negative"] for r in rows):
+        raise SystemExit("题集里没有带期望证据页的可评测题目。")
 
-    summary = {
-        "questions": len(rows),
-        f"recall@{k}": average([r["recall_at_k"] for r in rows]),
-        "mrr": average([r["mrr"] for r in rows]),
-        "page_recall": average([r["page_recall"] for r in rows]),
-        "citation_hit": average([1.0 if r["citation_hit"] else 0.0 for r in rows]),
-    }
-    print("\n== 汇总 ==")
+    summary = summarize_rows(rows, k=k)
+    print("\n== 汇总（Recall@k 严格取前 k 条切片） ==")
     for name, value in summary.items():
         print(f"{name}: {value:.3f}" if isinstance(value, float) else f"{name}: {value}")
 
     if out_path:
-        payload = {"topic": topic, "k": k, "summary": summary, "rows": rows}
+        meta = {"metrics_spec": "strict_recall_at_k_v2"}
+        if dataset_path:
+            meta["dataset_sha256"] = file_sha256(dataset_path)
+        payload = {"topic": topic, "k": k, "meta": meta, "summary": summary, "rows": rows}
         Path(out_path).write_text(
             json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
         )
@@ -148,7 +145,7 @@ def main():
     args = parser.parse_args()
 
     dataset = load_dataset(args.dataset)
-    evaluate(dataset, args.topic, args.k, args.out or None)
+    evaluate(dataset, args.topic, args.k, args.out or None, dataset_path=args.dataset)
 
 
 if __name__ == "__main__":

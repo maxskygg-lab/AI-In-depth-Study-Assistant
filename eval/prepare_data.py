@@ -50,8 +50,12 @@ def find_namespace_for_topic(topic):
     hits = []
     for ns, info in ns_map.items():
         name = ns if isinstance(ns, str) else getattr(ns, "name", "")
-        count = info.get("vector_count", 0) if isinstance(info, dict) else getattr(info, "vector_count", 0)
-        if not name or name.startswith(("notes-", "topics-", "manifests-")):
+        count = (
+            info.get("vector_count", 0)
+            if isinstance(info, dict)
+            else getattr(info, "vector_count", 0)
+        )
+        if not name or name.startswith(("notes-", "topics-", "manifests-", "digests-")):
             continue
         # 取一条样本看 topic 元数据
         try:
@@ -108,7 +112,13 @@ def main():
     print(f"恢复：{len(t['files'])} 篇论文、{len(t['chunks'])} 个切片")
     for f in t["files"]:
         n = sum(1 for c in t["chunks"] if c.metadata.get("source_paper") == f)
-        pages = sorted({int(c.metadata.get("page", 0)) + 1 for c in t["chunks"] if c.metadata.get("source_paper") == f})
+        pages = sorted(
+            {
+                int(c.metadata.get("page", 0)) + 1
+                for c in t["chunks"]
+                if c.metadata.get("source_paper") == f
+            }
+        )
         print(f"  - {f}: {n} 切片, 页 {pages[0] if pages else '?'}–{pages[-1] if pages else '?'}")
 
     if args.out:
@@ -121,7 +131,9 @@ def main():
             }
             for c in t["chunks"]
         ]
-        Path(args.out).write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
+        Path(args.out).write_text(
+            json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8"
+        )
         print(f"\n切片已导出到 {args.out}（{len(payload)} 条）")
 
 

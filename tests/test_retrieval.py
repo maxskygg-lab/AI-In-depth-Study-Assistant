@@ -63,24 +63,88 @@ def test_tokenize_splits_english_words_and_chinese_bigrams():
     assert retrieval.tokenize("   ") == []
 
 
-def test_get_bm25_indexes_word_tokens_not_characters(fake_state, monkeypatch):
-    import sys
-    import types
+def test_get_bm25_indexes_word_tokens_not_characters(fake_state):
+    docs = [
+        _Doc("robot learning for classroom teaching", "a"),
+        _Doc("telescope optics mirror", "a"),
+        _Doc("galaxy nebula spectrum", "a"),
+        _Doc("microscope cell biology", "a"),
+        _Doc("geology mineral rock", "a"),
+    ]
 
-    captured = {}
+    bm25 = retrieval.get_bm25(docs, "cache")
 
-    class _StubBM25:
-        def __init__(self, corpus):
-            captured["corpus"] = corpus
-
-    # CI 不安装 rank_bm25，用桩对象记录 BM25 实际收到的分词语料
-    monkeypatch.setitem(sys.modules, "rank_bm25", types.SimpleNamespace(BM25Okapi=_StubBM25))
-    docs = [_Doc("robot learning for classroom teaching", "a")]
-
-    retrieval.get_bm25(docs, "cache")
-
-    assert captured["corpus"] == [["robot", "learning", "classroom", "teaching"]]
+    # 真实 rank_bm25：英文词命中应给含关键词的切片正分，无关切片得 0
+    scores = bm25.get_scores(retrieval.tokenize("classroom robot"))
+    assert scores[0] > 0
+    assert scores[1] == 0
     assert fake_state["_bm25_cache"]["cache"][1] is retrieval.get_bm25(docs, "cache")
+
+
+def test_hybrid_retrieve_round_robin_ignores_filename_order_and_respects_k(monkeypatch):
+    # 故意让 a_ 论文拿最高 Cross-Encoder 分，z_ 论文分最低且文件名排在最后
+    papers = ["z_last.pdf", "m_mid.pdf", "a_first.pdf"]
+    docs = [_Doc(f"{p} chunk {j}", p, page=j, chunk_index=j) for p in papers for j in range(4)]
+    score_map = {
+        "z_last.pdf chunk 0": 9.0,
+        "m_mid.pdf chunk 0": 8.0,
+        "a_first.pdf chunk 0": 7.0,
+    }
+
+    class _BM25:
+        def get_scores(self, tokens):
+            return np.zeros(len(docs))
+
+    class _DB:
+        def similarity_search(self, query, **kwargs):
+            assert kwargs["k"] >= 50
+            return docs
+
+    class _CrossEncoder:
+        def predict(self, pairs):
+            scores = []
+            for _q, text in pairs:
+                src = text.rsplit(" chunk ", 1)[0]
+                idx = int(text.rsplit(" ", 1)[1])
+                scores.append(score_map.get(text, 6.0 - idx * 0.5 - papers.index(src) * 0.01))
+            return np.array(scores)
+
+    monkeypatch.setattr(retrieval, "get_bm25", lambda *a, **k: _BM25())
+    monkeypatch.setattr(retrieval, "get_cross_encoder", lambda: _CrossEncoder())
+
+    result = retrieval.hybrid_retrieve(
+        "query", docs, _DB(), {"k": 3, "fetch_k": 50}, "rr", cross_paper=True
+    )
+
+    assert len(result) == 3
+    assert [d.metadata["source_paper"] for d in result] == [
+        "z_last.pdf",
+        "m_mid.pdf",
+        "a_first.pdf",
+    ]
+
+
+def test_hybrid_retrieve_single_paper_respects_requested_k(monkeypatch):
+    docs = [_Doc(f"d{i}", "p.pdf", page=i, chunk_index=i) for i in range(20)]
+
+    class _BM25:
+        def get_scores(self, tokens):
+            return np.arange(len(docs), dtype=float)
+
+    class _DB:
+        def similarity_search(self, query, **kwargs):
+            return docs
+
+    class _CrossEncoder:
+        def predict(self, pairs):
+            return np.arange(len(pairs), dtype=float)
+
+    monkeypatch.setattr(retrieval, "get_bm25", lambda *a, **k: _BM25())
+    monkeypatch.setattr(retrieval, "get_cross_encoder", lambda: _CrossEncoder())
+
+    result = retrieval.hybrid_retrieve("q", docs, _DB(), {"k": 7}, "single", cross_paper=False)
+
+    assert len(result) == 7
 
 
 def test_select_representative_chunks_spreads_pages_and_skips_references():

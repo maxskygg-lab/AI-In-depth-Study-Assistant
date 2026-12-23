@@ -23,7 +23,7 @@ if str(ROOT) not in sys.path:
 
 from rank_bm25 import BM25Okapi  # noqa: E402
 
-from eval.metrics import average, doc_key, expected_keys, mrr, page_recall  # noqa: E402
+from eval.metrics import average, expected_keys, mrr, page_recall  # noqa: E402
 from services.retrieval import tokenize  # noqa: E402
 
 
@@ -96,7 +96,9 @@ def main():
     after_r, after_m, _ = run(docs, dataset, args.k, "after")
 
     print(f"{'指标':<14}{'优化前(按字符)':<18}{'优化后(按词)':<18}{'提升':<12}")
-    print(f"{'Recall@' + str(args.k):<14}{before_r:<18.3f}{after_r:<18.3f}{after_r - before_r:+.3f}")
+    print(
+        f"{'Recall@' + str(args.k):<14}{before_r:<18.3f}{after_r:<18.3f}{after_r - before_r:+.3f}"
+    )
     print(f"{'MRR':<14}{before_m:<18.3f}{after_m:<18.3f}{after_m - before_m:+.3f}")
     print(f"\n有效题目数：{n}")
 
@@ -107,7 +109,9 @@ def main():
             "before": {"recall": before_r, "mrr": before_m, "tokenization": "char"},
             "after": {"recall": after_r, "mrr": after_m, "tokenization": "word"},
         }
-        Path(args.out).write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        Path(args.out).write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
         print(f"结果已写入 {args.out}")
 
 

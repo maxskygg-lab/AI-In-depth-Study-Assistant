@@ -6,6 +6,7 @@ import time
 
 import streamlit as st
 
+from .config import PINECONE_API_KEY
 from .embeddings import get_embeddings_model
 from .log import get_logger
 from .vectorstore import (
@@ -21,9 +22,7 @@ _PAGE_FIELDS = ("text_pages", "empty_pages", "short_pages", "garbled_pages")
 
 
 def _manifests_namespace():
-    return "manifests-" + hashlib.sha1(
-        f"{get_workspace_id()}:manifests".encode()
-    ).hexdigest()[:32]
+    return "manifests-" + hashlib.sha1(f"{get_workspace_id()}:manifests".encode()).hexdigest()[:32]
 
 
 def manifest_vector_id(topic_name, file_name):
@@ -124,6 +123,19 @@ def delete_manifests_for_topic(topic_name):
         return False
 
 
+def delete_manifest_for_paper(topic_name, file_name):
+    """删除单篇论文的云端页级清单（按确定性 ID 直接删除）。"""
+    if not PINECONE_API_KEY:
+        return True
+    try:
+        ns = _manifests_namespace()
+        _pinecone_index().delete(ids=[manifest_vector_id(topic_name, file_name)], namespace=ns)
+        return True
+    except Exception as e:
+        logger.warning("manifest_delete_failed topic=%s file=%s error=%s", topic_name, file_name, e)
+        return False
+
+
 def _vector_metadata(vector):
     md = vector.get("metadata") if isinstance(vector, dict) else getattr(vector, "metadata", None)
     return dict(md or {})
@@ -142,16 +154,14 @@ def load_manifests_from_cloud():
         manifests = st.session_state.setdefault("paper_manifests", {})
         loaded = 0
         for v in _fetch_vectors(idx, ids, ns).values():
-            md = dict(getattr(v, "metadata", None) or {})
+            md = _vector_metadata(v)
             if md.get("type") != "paper_manifest":
                 continue
             topic_name = str(md.get("topic") or "")
             file_name = str(md.get("file") or "")
             if not topic_name or not file_name:
                 continue
-            manifests.setdefault(
-                f"{topic_name}::{file_name}", _metadata_to_manifest(md)
-            )
+            manifests.setdefault(f"{topic_name}::{file_name}", _metadata_to_manifest(md))
             loaded += 1
 
         logger.debug(

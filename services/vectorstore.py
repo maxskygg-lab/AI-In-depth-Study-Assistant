@@ -15,39 +15,57 @@ logger = get_logger("vectorstore")
 
 def get_workspace_id():
     """稳定的工作区标识（跨会话不变），用于 namespace 隔离。
-    优先级：secrets 的 WORKSPACE_ID > 登录邮箱 > 固定兜底。绝不使用随机值，
-    否则每次刷新页面 namespace 都会变，导致上传的数据“消失”。"""
-    if "wm_workspace_id" in st.session_state:
-        return st.session_state["wm_workspace_id"]
-    wid, source = None, "fallback"
-    # 1) 显式配置（最稳定，推荐在 secrets 里设置 WORKSPACE_ID）
+
+    登录邮箱始终参与标识计算，防止 secrets 里的 WORKSPACE_ID 覆盖登录用户隔离；
+    未登录时优先用 WORKSPACE_ID，否则回退固定 default（共享工作区）。绝不使用随机值，
+    否则每次刷新页面 namespace 都会变，导致上传的数据“消失”。
+    """
+    email = None
+    for attr in ("user", "experimental_user"):
+        try:
+            email = getattr(getattr(st, attr), "email", None)
+            if email:
+                break
+        except Exception as e:
+            logger.debug("workspace_email_unavailable attr=%s error=%s", attr, e)
+            email = None
+
+    secret_ws = ""
     try:
         if "WORKSPACE_ID" in st.secrets and str(st.secrets["WORKSPACE_ID"]).strip():
-            wid = hashlib.sha1(str(st.secrets["WORKSPACE_ID"]).strip().encode()).hexdigest()[:16]
-            source = "secret"
+            secret_ws = str(st.secrets["WORKSPACE_ID"]).strip()
     except Exception as e:
         logger.debug("workspace_secret_unavailable error=%s", e)
-    # 2) 登录邮箱（启用鉴权时可按用户隔离）
-    if not wid:
-        for attr in ("user", "experimental_user"):
-            try:
-                email = getattr(getattr(st, attr), "email", None)
-                if email:
-                    wid = hashlib.sha1(email.encode()).hexdigest()[:16]
-                    source = "email"
-                    break
-            except Exception as e:
-                logger.debug("workspace_email_unavailable attr=%s error=%s", attr, e)
-    # 3) 固定兜底（保证跨会话稳定，不使用随机 uuid）
-    if not wid:
+
+    # 登录状态可能在会话中途变化，缓存键需区分邮箱
+    cache_key = f"{email or ''}|{secret_ws}"
+    if (
+        st.session_state.get("wm_workspace_cache_key") == cache_key
+        and "wm_workspace_id" in st.session_state
+    ):
+        return st.session_state["wm_workspace_id"]
+
+    if email and secret_ws:
+        wid = hashlib.sha1(f"{email}:{secret_ws}".encode()).hexdigest()[:16]
+        source = "email+secret"
+    elif email:
+        wid = hashlib.sha1(str(email).encode()).hexdigest()[:16]
+        source = "email"
+    elif secret_ws:
+        wid = hashlib.sha1(secret_ws.encode()).hexdigest()[:16]
+        source = "secret"
+    else:
         wid = "default"
+        source = "fallback"
+
+    st.session_state["wm_workspace_cache_key"] = cache_key
     st.session_state["wm_workspace_id"] = wid
     st.session_state["wm_workspace_source"] = source
     return wid
 
 
 def workspace_is_shared():
-    """未配置 WORKSPACE_ID 且未启用登录时，所有访问者共用同一个工作区。"""
+    """未登录且未配置专属 WORKSPACE_ID 时，所有访问者共用同一个工作区。"""
     get_workspace_id()
     return st.session_state.get("wm_workspace_source") == "fallback"
 

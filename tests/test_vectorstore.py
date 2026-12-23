@@ -1,3 +1,5 @@
+import types
+
 from services import vectorstore
 
 
@@ -15,6 +17,29 @@ def test_namespace_stable_and_topic_scoped(fake_state):
 def test_workspace_is_shared_without_secret_or_login(fake_state):
     assert vectorstore.workspace_is_shared() is True
     assert fake_state["wm_workspace_source"] == "fallback"
+
+
+def test_workspace_secret_does_not_override_login_email_isolation(fake_state, monkeypatch):
+    fake_state_secret = {"WORKSPACE_ID": "shared-workspace"}
+    monkeypatch.setattr(vectorstore.st, "secrets", fake_state_secret)
+    monkeypatch.setattr(
+        vectorstore.st, "user", types.SimpleNamespace(email="alice@example.com"), raising=False
+    )
+    monkeypatch.setattr(vectorstore.st, "experimental_user", None, raising=False)
+
+    wid_alice = vectorstore.get_workspace_id()
+    ns_alice = vectorstore.make_namespace("t")
+    assert vectorstore.workspace_is_shared() is False
+
+    monkeypatch.setattr(
+        vectorstore.st, "user", types.SimpleNamespace(email="bob@example.com"), raising=False
+    )
+    wid_bob = vectorstore.get_workspace_id()
+    ns_bob = vectorstore.make_namespace("t")
+
+    assert wid_alice != wid_bob
+    assert ns_alice != ns_bob
+    assert vectorstore.workspace_is_shared() is False
 
 
 def test_delete_topic_vectors_clears_only_topic_namespace(fake_state, monkeypatch):

@@ -11,7 +11,6 @@
 """
 
 import json
-import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -69,14 +68,23 @@ def bm25_chart(data, suffix=""):
     b2 = ax.bar([i + w / 2 for i in x], after, w, label="优化后 · 按词切词", color=AFTER)
     for bars in (b1, b2):
         for r in bars:
-            ax.text(r.get_x() + r.get_width() / 2, r.get_height() + 0.015,
-                    f"{r.get_height():.2f}", ha="center", va="bottom",
-                    fontsize=11, color=INK, fontweight="bold")
+            ax.text(
+                r.get_x() + r.get_width() / 2,
+                r.get_height() + 0.015,
+                f"{r.get_height():.2f}",
+                ha="center",
+                va="bottom",
+                fontsize=11,
+                color=INK,
+                fontweight="bold",
+            )
     ax.set_xticks(list(x))
     ax.set_xticklabels(labels)
     ax.set_ylim(0, max(after + before) * 1.25 + 0.05)
     ax.set_ylabel("得分（0–1）", color=INK)
-    ax.set_title("BM25 切词修复：检索质量前后对比", color=INK, fontsize=14, fontweight="bold", pad=14)
+    ax.set_title(
+        "BM25 切词修复：检索质量前后对比", color=INK, fontsize=14, fontweight="bold", pad=14
+    )
     ax.legend(frameon=False, fontsize=10, loc="upper right")
     _style(ax)
     fig.tight_layout()
@@ -94,20 +102,29 @@ def baseline_chart(data, suffix=""):
         (f"Recall@{k}", s.get(f"recall@{k}", 0)),
         ("MRR", s.get("mrr", 0)),
         ("整页召回", s.get("page_recall", 0)),
-        ("引用命中率", s.get("citation_hit", 0)),
+        ("证据沾边率(≥1页)", s.get("any_page_hit", s.get("citation_hit", 0))),
     ]
     labels = [a for a, _ in items]
     vals = [b for _, b in items]
     fig, ax = plt.subplots(figsize=(7.6, 4.4), dpi=160)
     bars = ax.bar(labels, vals, 0.5, color=[BRAND, BRAND, JADE, JADE])
     for r in bars:
-        ax.text(r.get_x() + r.get_width() / 2, r.get_height() + 0.015,
-                f"{r.get_height():.2f}", ha="center", va="bottom",
-                fontsize=11, color=INK, fontweight="bold")
+        ax.text(
+            r.get_x() + r.get_width() / 2,
+            r.get_height() + 0.015,
+            f"{r.get_height():.2f}",
+            ha="center",
+            va="bottom",
+            fontsize=11,
+            color=INK,
+            fontweight="bold",
+        )
     ax.set_ylim(0, 1.12)
     ax.set_ylabel("得分（0–1）", color=INK)
     n = s.get("questions", "?")
-    ax.set_title(f"混合检索基线（{n} 题 · 页级证据）", color=INK, fontsize=14, fontweight="bold", pad=14)
+    ax.set_title(
+        f"混合检索基线（{n} 题 · 页级证据）", color=INK, fontsize=14, fontweight="bold", pad=14
+    )
     _style(ax)
     fig.tight_layout()
     FIG_DIR.mkdir(parents=True, exist_ok=True)

@@ -1,11 +1,23 @@
 {
   "k": 5,
+  "meta": {
+    "metrics_spec": "strict_recall_at_k_v2",
+    "dataset_sha256": "de0343f2974a1926199a957934544b44ca30220e01b42302fc8e099c4a5f65ff",
+    "chunks_sha256": "54d64e0d733d1558bf30f2d86ef3f05cf6b7b1d021b055b2619a66796e300a1e"
+  },
   "summary": {
     "questions": 22,
-    "recall@5": 0.8636363636363636,
-    "mrr": 0.7693722943722944,
-    "page_recall": 0.8484848484848485,
-    "citation_hit": 0.9545454545454546
+    "negative_questions": 0,
+    "recall@5": 0.8409090909090909,
+    "mrr": 0.7325757575757575,
+    "page_recall": 0.8636363636363636,
+    "any_page_hit": 0.9090909090909091,
+    "full_page_hit": 0.8181818181818182,
+    "citation_hit": 0.9090909090909091,
+    "cross_questions": 3,
+    "cross_recall_at_k": 0.3333333333333333,
+    "cross_paper_coverage_at_k": 1.0,
+    "single_recall_at_k": 0.9210526315789473
   },
   "rows": [
     {
@@ -14,7 +26,12 @@
       "recall_at_k": 0.0,
       "mrr": 0.0,
       "page_recall": 0.0,
-      "citation_hit": false
+      "any_page_hit": false,
+      "full_page_hit": false,
+      "citation_hit": false,
+      "paper_coverage": 1.0,
+      "expected_papers": 1,
+      "negative": false
     },
     {
       "id": "gen-02",
@@ -22,7 +39,12 @@
       "recall_at_k": 1.0,
       "mrr": 1.0,
       "page_recall": 1.0,
-      "citation_hit": true
+      "any_page_hit": true,
+      "full_page_hit": true,
+      "citation_hit": true,
+      "paper_coverage": 1.0,
+      "expected_papers": 1,
+      "negative": false
     },
     {
       "id": "gen-03",
@@ -30,7 +52,12 @@
       "recall_at_k": 1.0,
       "mrr": 1.0,
       "page_recall": 1.0,
-      "citation_hit": true
+      "any_page_hit": true,
+      "full_page_hit": true,
+      "citation_hit": true,
+      "paper_coverage": 1.0,
+      "expected_papers": 1,
+      "negative": false
     },
     {
       "id": "gen-04",
@@ -38,7 +65,12 @@
       "recall_at_k": 1.0,
       "mrr": 1.0,
       "page_recall": 1.0,
-      "citation_hit": true
+      "any_page_hit": true,
+      "full_page_hit": true,
+      "citation_hit": true,
+      "paper_coverage": 1.0,
+      "expected_papers": 1,
+      "negative": false
     },
     {
       "id": "gen-05",
@@ -46,7 +78,12 @@
       "recall_at_k": 1.0,
       "mrr": 0.5,
       "page_recall": 1.0,
-      "citation_hit": true
+      "any_page_hit": true,
+      "full_page_hit": true,
+      "citation_hit": true,
+      "paper_coverage": 1.0,
+      "expected_papers": 1,
+      "negative": false
     },
     {
       "id": "gen-06",
@@ -54,7 +91,12 @@
       "recall_at_k": 1.0,
       "mrr": 0.5,
       "page_recall": 1.0,
-      "citation_hit": true
+      "any_page_hit": true,
+      "full_page_hit": true,
+      "citation_hit": true,
+      "paper_coverage": 1.0,
+      "expected_papers": 1,
+      "negative": false
     },
     {
       "id": "gen-07",
@@ -62,7 +104,12 @@
       "recall_at_k": 1.0,
       "mrr": 0.2,
       "page_recall": 1.0,
-      "citation_hit": true
+      "any_page_hit": true,
+      "full_page_hit": true,
+      "citation_hit": true,
+      "paper_coverage": 1.0,
+      "expected_papers": 1,
+      "negative": false
     },
     {
       "id": "gen-08",
@@ -70,7 +117,12 @@
       "recall_at_k": 1.0,
       "mrr": 1.0,
       "page_recall": 1.0,
-      "citation_hit": true
+      "any_page_hit": true,
+      "full_page_hit": true,
+      "citation_hit": true,
+      "paper_coverage": 1.0,
+      "expected_papers": 1,
+      "negative": false
     },
     {
       "id": "gen-09",
@@ -78,7 +130,12 @@
       "recall_at_k": 1.0,
       "mrr": 1.0,
       "page_recall": 1.0,
-      "citation_hit": true
+      "any_page_hit": true,
+      "full_page_hit": true,
+      "citation_hit": true,
+      "paper_coverage": 1.0,
+      "expected_papers": 1,
+      "negative": false
     },
     {
       "id": "gen-10",
@@ -86,7 +143,12 @@
       "recall_at_k": 1.0,
       "mrr": 0.25,
       "page_recall": 1.0,
-      "citation_hit": true
+      "any_page_hit": true,
+      "full_page_hit": true,
+      "citation_hit": true,
+      "paper_coverage": 1.0,
+      "expected_papers": 1,
+      "negative": false
     },
     {
       "id": "tel-01",
@@ -94,7 +156,12 @@
       "recall_at_k": 1.0,
       "mrr": 1.0,
       "page_recall": 1.0,
-      "citation_hit": true
+      "any_page_hit": true,
+      "full_page_hit": true,
+      "citation_hit": true,
+      "paper_coverage": 1.0,
+      "expected_papers": 1,
+      "negative": false
     },
     {
       "id": "tel-02",
@@ -102,7 +169,12 @@
       "recall_at_k": 1.0,
       "mrr": 1.0,
       "page_recall": 1.0,
-      "citation_hit": true
+      "any_page_hit": true,
+      "full_page_hit": true,
+      "citation_hit": true,
+      "paper_coverage": 1.0,
+      "expected_papers": 1,
+      "negative": false
     },
     {
       "id": "tel-03",
@@ -110,7 +182,12 @@
       "recall_at_k": 1.0,
       "mrr": 1.0,
       "page_recall": 1.0,
-      "citation_hit": true
+      "any_page_hit": true,
+      "full_page_hit": true,
+      "citation_hit": true,
+      "paper_coverage": 1.0,
+      "expected_papers": 1,
+      "negative": false
     },
     {
       "id": "tel-04",
@@ -118,7 +195,12 @@
       "recall_at_k": 1.0,
       "mrr": 1.0,
       "page_recall": 1.0,
-      "citation_hit": true
+      "any_page_hit": true,
+      "full_page_hit": true,
+      "citation_hit": true,
+      "paper_coverage": 1.0,
+      "expected_papers": 1,
+      "negative": false
     },
     {
       "id": "tel-05",
@@ -126,7 +208,12 @@
       "recall_at_k": 1.0,
       "mrr": 1.0,
       "page_recall": 1.0,
-      "citation_hit": true
+      "any_page_hit": true,
+      "full_page_hit": true,
+      "citation_hit": true,
+      "paper_coverage": 1.0,
+      "expected_papers": 1,
+      "negative": false
     },
     {
       "id": "tel-06",
@@ -134,7 +221,12 @@
       "recall_at_k": 1.0,
       "mrr": 1.0,
       "page_recall": 1.0,
-      "citation_hit": true
+      "any_page_hit": true,
+      "full_page_hit": true,
+      "citation_hit": true,
+      "paper_coverage": 1.0,
+      "expected_papers": 1,
+      "negative": false
     },
     {
       "id": "tel-07",
@@ -142,15 +234,25 @@
       "recall_at_k": 1.0,
       "mrr": 1.0,
       "page_recall": 1.0,
-      "citation_hit": true
+      "any_page_hit": true,
+      "full_page_hit": true,
+      "citation_hit": true,
+      "paper_coverage": 1.0,
+      "expected_papers": 1,
+      "negative": false
     },
     {
       "id": "tel-08",
       "paper": "2_Robotic Telescopes in Education.pdf",
       "recall_at_k": 0.5,
       "mrr": 1.0,
-      "page_recall": 0.5,
-      "citation_hit": true
+      "page_recall": 1.0,
+      "any_page_hit": true,
+      "full_page_hit": true,
+      "citation_hit": true,
+      "paper_coverage": 1.0,
+      "expected_papers": 1,
+      "negative": false
     },
     {
       "id": "tel-09",
@@ -158,31 +260,51 @@
       "recall_at_k": 1.0,
       "mrr": 1.0,
       "page_recall": 1.0,
-      "citation_hit": true
+      "any_page_hit": true,
+      "full_page_hit": true,
+      "citation_hit": true,
+      "paper_coverage": 1.0,
+      "expected_papers": 1,
+      "negative": false
     },
     {
       "id": "x-01",
       "paper": "",
-      "recall_at_k": 0.5,
-      "mrr": 0.14285714285714285,
-      "page_recall": 0.5,
-      "citation_hit": true
+      "recall_at_k": 0.0,
+      "mrr": 0.0,
+      "page_recall": 0.0,
+      "any_page_hit": false,
+      "full_page_hit": false,
+      "citation_hit": false,
+      "paper_coverage": 1.0,
+      "expected_papers": 2,
+      "negative": false
     },
     {
       "id": "x-02",
       "paper": "",
       "recall_at_k": 0.3333333333333333,
-      "mrr": 1.0,
+      "mrr": 0.3333333333333333,
       "page_recall": 0.3333333333333333,
-      "citation_hit": true
+      "any_page_hit": true,
+      "full_page_hit": false,
+      "citation_hit": true,
+      "paper_coverage": 1.0,
+      "expected_papers": 2,
+      "negative": false
     },
     {
       "id": "x-03",
       "paper": "",
       "recall_at_k": 0.6666666666666666,
       "mrr": 0.3333333333333333,
-      "page_recall": 0.3333333333333333,
-      "citation_hit": true
+      "page_recall": 0.6666666666666666,
+      "any_page_hit": true,
+      "full_page_hit": false,
+      "citation_hit": true,
+      "paper_coverage": 1.0,
+      "expected_papers": 2,
+      "negative": false
     }
   ]
 }

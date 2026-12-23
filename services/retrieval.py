@@ -185,8 +185,11 @@ def hybrid_retrieve(query, target_chunks, db, search_kwargs, cache_key, cross_pa
     # 没有任何词命中的切片得分为 0，不应再经 RRF 获得排名加分
     top_bm25_idx = [i for i in np.argsort(bm25_scores)[::-1][:50] if bm25_scores[i] > 0]
 
+    requested_k = int(search_kwargs.get("k") or (15 if cross_paper else 5))
+    if requested_k <= 0:
+        requested_k = 5
     dense_kwargs = search_kwargs.copy()
-    dense_kwargs["k"] = 50
+    dense_kwargs["k"] = max(50, requested_k)
     dense_kwargs.pop("fetch_k", None)
     dense_kwargs.pop("lambda_mult", None)
     dense_docs = db.similarity_search(query, **dense_kwargs)
@@ -210,46 +213,33 @@ def hybrid_retrieve(query, target_chunks, db, search_kwargs, cache_key, cross_pa
                 cross_scores[i] -= 10.0
 
     top_cross_indices = np.argsort(cross_scores)[::-1]
-    docs, chosen = [], set()
     paper_count = 0
 
     if cross_paper:
-        paper_count = len({d.metadata.get("source_paper", "未知") for d in candidate_docs})
-        per_paper = 6 if paper_count <= 2 else 4
-        max_docs = min(20, max(paper_count, per_paper * paper_count))
-        quotas = {}
-
-        # 第一轮：每篇论文先取 1 段，保证所有论文都被覆盖
+        # 按 Cross-Encoder 分数把候选分到各论文组，组间按论文轮转交错输出。
+        # 这样只要候选覆盖 N 篇论文且 k >= N，前 k 条就覆盖全部 N 篇，不受文件名字母序影响。
+        groups, group_best = {}, {}
         for i in top_cross_indices:
-            if len(docs) >= max_docs:
-                break
             d = candidate_docs[i]
             src = d.metadata.get("source_paper", "未知")
-            if src in quotas:
-                continue
-            docs.append(d)
-            quotas[src] = 1
-            chosen.add(i)
+            if src not in groups:
+                groups[src] = []
+                group_best[src] = float(cross_scores[i])
+            groups[src].append(d)
+        paper_count = len(groups)
+        ordered_sources = sorted(groups, key=lambda s: -group_best[s])
 
-        # 第二轮：按每篇配额补齐，让每篇都有摘要/方法/结果/结论多段
-        for i in top_cross_indices:
-            if len(docs) >= max_docs:
+        docs = []
+        while len(docs) < requested_k:
+            progressed = False
+            for src in ordered_sources:
+                if groups[src] and len(docs) < requested_k:
+                    docs.append(groups[src].pop(0))
+                    progressed = True
+            if not progressed:
                 break
-            if i in chosen:
-                continue
-            d = candidate_docs[i]
-            src = d.metadata.get("source_paper", "未知")
-            if quotas.get(src, 0) >= per_paper:
-                continue
-            if _is_reference_chunk(d, max_page):
-                continue
-            docs.append(d)
-            quotas[src] = quotas.get(src, 0) + 1
-            chosen.add(i)
-
-        docs.sort(key=lambda d: (str(d.metadata.get("source_paper", "")), _order_key(d)))
     else:
-        docs = [candidate_docs[i] for i in top_cross_indices[:5]]
+        docs = [candidate_docs[i] for i in top_cross_indices[:requested_k]]
     logger.debug(
         "hybrid_retrieve cross_paper=%s papers=%d chunks=%d candidates=%d selected=%d "
         "elapsed_ms=%.0f",

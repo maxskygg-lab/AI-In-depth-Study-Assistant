@@ -94,22 +94,37 @@ def test_discover_topics_from_cloud_reads_topic_metadata(fake_state, monkeypatch
     fake_state["topics"] = {"default_topic": {"files": [], "chunks": [], "db": None}}
     fake_state["active_topic"] = "default_topic"
 
+    own_ns = topics.make_namespace("Recovered")
+
     class _DiscoverIndex:
         def __init__(self):
             self.upserts = []
 
         def describe_index_stats(self):
-            return types.SimpleNamespace(namespaces={"paper-ns": {}, "notes-x": {}, "topics-y": {}})
+            return types.SimpleNamespace(
+                namespaces={
+                    own_ns: {},
+                    "paper-ns-other-ws": {},
+                    "notes-x": {},
+                    "topics-y": {},
+                    "manifests-z": {},
+                    "digests-w": {},
+                }
+            )
 
         def list_paginated(self, namespace, limit):
             return types.SimpleNamespace(vectors=[types.SimpleNamespace(id="v1")])
 
         def fetch(self, ids, namespace):
-            if namespace == "paper-ns":
+            if namespace == own_ns:
                 return types.SimpleNamespace(
                     vectors={"v1": types.SimpleNamespace(metadata={"topic": "Recovered"})}
                 )
-            return types.SimpleNamespace(vectors={})
+            # 其他工作区的向量库、或残留的元数据 namespace，都不得认领
+            other_topic = "OtherUserTopic" if namespace == "paper-ns-other-ws" else "DeletedTopic"
+            return types.SimpleNamespace(
+                vectors={"v1": types.SimpleNamespace(metadata={"topic": other_topic})}
+            )
 
         def upsert(self, vectors, namespace):
             self.upserts.append((vectors, namespace))
