@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from langchain_core.documents import Document
 
 _CITATION_GROUP_RE = re.compile(r"\[([^\[\]]*?)\]")
-_SID_RE = re.compile(r"S\d+", re.I)
+_SID_RE = re.compile(r"(?<![a-zA-Z0-9_])S\d+(?![a-zA-Z0-9_])", re.I)
 
 
 def _page(doc):
@@ -234,10 +234,7 @@ class EvidenceLedger:
         cleaned = re.sub(r"[ \t]+([）)])", r"\1", cleaned)
         cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
 
-        valid = []
-        for item in self.items:
-            if re.search(rf"\b{re.escape(item.sid)}\b", cleaned) and item.sid not in valid:
-                valid.append(item.sid)
+        valid = [item.sid for item in self.items if item.sid in raw]
         cited_items = [self.by_sid[sid] for sid in valid]
         return {
             "text": cleaned,

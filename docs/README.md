@@ -29,7 +29,15 @@ AI-In-depth-Study-Assistant/
 │   ├── vectorstore.py              # namespace、云端恢复、旧数据迁移
 │   ├── topics.py                   # 主题注册表、云端发现
 │   ├── manifests.py                # 页级清单云端持久化
-│   ├── notes.py                    # 笔记云端持久化
+│   ├── notes.py                    # 笔记云端持久化与带来源导出
+│   ├── bibliography.py             # arXiv 检索题录转 BibTeX / RIS
+│   ├── project.py                  # 研究计划、筛选记录和讨论稿
+│   ├── search.py                   # 构建检索式、排序
+│   ├── review.py                   # 对比取样、摘录核对、综述与导出
+│   ├── argument.py                 # 选题论证、跨篇引用核对、摘要对照、导师点评
+│   ├── evidence.py                 # 证据页展开与引用编号校验
+│   ├── qa.py                       # 研读问答
+│   ├── digests.py                  # 摘要云端缓存
 │   ├── pdf.py                      # PDF 下载、解析、页级清单与入库
 │   ├── retrieval.py                # BM25 + Dense + RRF + 重排
 │   ├── context.py                  # 页级证据扩展、资料体检报告
@@ -40,11 +48,16 @@ AI-In-depth-Study-Assistant/
 ├── ui/                             # 页面层
 │   ├── layout.py                   # 页面配置、主题 CSS、标题
 │   ├── sidebar.py                  # 控制台、主题管理与 PDF 上传
+│   ├── home.py                     # 论文工作台
+│   ├── workspace.py                # 导航与筛选记录操作
 │   ├── search_tab.py               # Tab 1：学术检索与图谱
 │   ├── read_tab.py                 # Tab 2：研读空间
+│   ├── review_panel.py             # 逐项核对与对比矩阵
+│   ├── argument_tab.py             # 从文献依据到论证稿和开题草稿
 │   ├── notes_tab.py                # Tab 3：笔记库
 │   └── graph.py                    # 文献关联图谱渲染
-├── tests/                          # pytest 单元测试
+├── eval/                           # 检索、引用与对比取样评测
+├── tests/                          # pytest 单元测试与页面交互测试
 ├── pytest.ini                      # pytest 配置
 ├── requirements.txt                # Python 依赖清单（Streamlit Cloud 从根目录读取）
 ├── README.md                       # 项目说明

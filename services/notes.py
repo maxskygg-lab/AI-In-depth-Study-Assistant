@@ -1,6 +1,7 @@
 """笔记云端持久化：独立 namespace、失败重试、云端恢复。"""
 
 import hashlib
+import json
 import time
 
 import streamlit as st
@@ -15,6 +16,41 @@ from .vectorstore import (
 )
 
 logger = get_logger("notes")
+
+
+def answer_note_content(answer, cards, queries):
+    """把本轮引用映射随回答一起保存，使旧版云端笔记也可直接读取。"""
+    lines = [answer]
+    if cards:
+        lines.extend(
+            ["", "#### 本轮引用来源", "", "以下为引用页开头的节选，具体结论请回到原文核对。", ""]
+        )
+        for card in cards:
+            lines.extend(
+                [
+                    f"**[{card['sid']}] {card['paper']} · P{card['page']}**",
+                    "",
+                    f"> {card['snippet']}",
+                    "",
+                ]
+            )
+    if queries:
+        lines.extend(["", "检索式", "", *[f"- {q}" for q in queries]])
+    return "\n".join(lines).strip()
+
+
+def notes_markdown(notes):
+    parts = ["# 研读笔记"]
+    for note in notes:
+        tags = " ".join(f"#{t}" for t in note.get("tags", []))
+        parts.extend(
+            [
+                f"## {note.get('question') or '研读记录'}",
+                f"{note['topic']} · {note['ts']}　{tags}".strip(),
+                note["content"],
+            ]
+        )
+    return "\n\n".join(parts) + "\n"
 
 
 def _notes_namespace():
@@ -37,7 +73,7 @@ def _retry_cloud(fn, times=3, delay=0.6):
 
 
 def _note_to_metadata(note):
-    return {
+    metadata = {
         "type": "note",
         "note_id": str(note.get("id") or ""),
         "content": note.get("content") or "",
@@ -46,13 +82,16 @@ def _note_to_metadata(note):
         "topic": note.get("topic") or "",
         "ts": note.get("ts") or "",
     }
+    if note.get("project"):
+        metadata["project_json"] = json.dumps(note["project"], ensure_ascii=False)
+    return metadata
 
 
 def _metadata_to_note(md):
     tags = md.get("tags") or []
     if isinstance(tags, str):
         tags = [t.strip() for t in tags.split(",") if t.strip()]
-    return {
+    note = {
         "id": str(md.get("note_id") or ""),
         "content": md.get("content") or "",
         "question": md.get("question") or "",
@@ -60,6 +99,14 @@ def _metadata_to_note(md):
         "topic": md.get("topic") or "",
         "ts": md.get("ts") or "",
     }
+    if md.get("project_json"):
+        try:
+            data = json.loads(md["project_json"])
+            if isinstance(data, dict):
+                note["project"] = data
+        except (TypeError, ValueError):
+            logger.warning("invalid_project_metadata note_id=%s", note["id"])
+    return note
 
 
 def save_note_to_cloud(note):
@@ -102,9 +149,10 @@ def save_note_to_cloud(note):
             e,
             (time.perf_counter() - started) * 1000,
         )
-        pending_ids = {str(n.get("id")) for n in st.session_state.get("notes_unsynced", [])}
-        if nid not in pending_ids:
-            st.session_state.setdefault("notes_unsynced", []).append(note)
+        pending = st.session_state.get("notes_unsynced", [])
+        st.session_state["notes_unsynced"] = [n for n in pending if str(n.get("id")) != nid] + [
+            note
+        ]
         return False
 
 
@@ -118,6 +166,9 @@ def delete_notes_in_cloud(note_ids):
     try:
         _retry_cloud(lambda: _pinecone_index().delete(ids=ids, namespace=ns))
         st.session_state["notes_last_error"] = None
+        st.session_state["notes_unsynced"] = [
+            n for n in st.session_state.get("notes_unsynced", []) if str(n.get("id")) not in ids
+        ]
         logger.debug(
             "notes_deleted ns=%s count=%d elapsed_ms=%.0f",
             ns,
@@ -142,6 +193,7 @@ def clear_notes_in_cloud():
             batch = ids[start : start + 500]
             _retry_cloud(lambda: idx.delete(ids=batch, namespace=ns))
         st.session_state["notes_last_error"] = None
+        st.session_state["notes_unsynced"] = []
         logger.info(
             "notes_cleared ns=%s count=%d elapsed_ms=%.0f",
             ns,
@@ -185,6 +237,8 @@ def sync_notes_from_cloud():
     by_id = {str(n.get("id")): n for n in st.session_state.notes}
     for n in cloud:
         by_id[str(n["id"])] = n
+    for note in st.session_state.get("notes_unsynced", []):
+        by_id[str(note["id"])] = note
     st.session_state.notes = sorted(by_id.values(), key=lambda n: n.get("ts") or "")
     st.session_state["notes_synced"] = True
     logger.info("notes_synced cloud=%d total=%d", len(cloud), len(st.session_state.notes))

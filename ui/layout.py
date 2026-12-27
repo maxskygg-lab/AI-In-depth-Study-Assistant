@@ -283,8 +283,8 @@ section[class*="stMain"] > div {
 .wb-masthead {
   position: relative;
   overflow: hidden;
-  margin-bottom: 1.35rem;
-  border-radius: var(--r-2xl);
+  margin-bottom: .4rem;
+  border-radius: var(--r-xl);
   background:
     radial-gradient(120% 150% at 90% -30%, rgba(76,111,232,.62), transparent 58%),
     radial-gradient(90% 130% at 2% 130%, rgba(18,184,134,.30), transparent 55%),
@@ -320,11 +320,11 @@ section[class*="stMain"] > div {
   position: relative;
   z-index: 1;
   display: flex;
-  align-items: flex-end;
   justify-content: space-between;
-  gap: 2rem;
+  gap: 1rem;
   flex-wrap: wrap;
-  padding: 1.7rem 2rem 1.6rem;
+  padding: 1.35rem 1.75rem;
+  align-items: center;
 }
 .wb-eyebrow {
   display: inline-flex;
@@ -349,7 +349,7 @@ section[class*="stMain"] > div {
   display: flex;
   align-items: center;
   gap: .75rem;
-  font-size: 1.95rem;
+  font-size: 1.6rem;
   font-weight: 800;
   letter-spacing: -.028em;
   line-height: 1.18;
@@ -369,7 +369,7 @@ section[class*="stMain"] > div {
   box-shadow: 0 1px 0 rgba(255,255,255,.22) inset, 0 8px 18px -8px rgba(0,0,0,.5);
 }
 .wb-masthead__sub {
-  margin: .65rem 0 0;
+  margin: 0;
   font-size: .92rem;
   color: rgba(203,213,225,.88);
   line-height: 1.62;
@@ -629,65 +629,41 @@ button:disabled, button[disabled] {
 }
 
 /* =========================================================
-   7. 页签（主导航）：分段控制器
+   7. 工作区导航
    ========================================================= */
-[data-testid="stTabs"] [role="tablist"],
-[data-testid="stTabs"] [data-baseweb="tab-list"] {
-  width: fit-content;
-  gap: 3px;
-  padding: 5px;
-  background: rgba(255,255,255,.72);
-  border: 1px solid var(--line-200);
-  border-radius: var(--r-lg);
-  box-shadow: var(--sh-1), var(--hi-card);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+[data-testid="stRadio"] [role="radiogroup"][aria-label="工作区导航"] {
+  display:grid; grid-template-columns: repeat(5, minmax(0,1fr));
+  gap:.35rem; padding:5px;
+  background:var(--surface); border-radius:var(--r-md); box-shadow:var(--sh-1);
 }
-[data-testid="stTabs"] [role="tab"],
-[data-testid="stTabs"] [data-baseweb="tab"] {
-  background: transparent;
-  border: none !important;
-  border-bottom: none !important;
-  border-radius: var(--r-md);
-  padding: .56rem 1.3rem;
-  font-family: var(--font);
-  font-size: .9rem;
-  font-weight: 600;
-  color: var(--ink-500);
-  transition: background-color var(--dur) var(--ease), color var(--dur) var(--ease),
-              box-shadow var(--dur) var(--ease);
+[aria-label="工作区导航"] label[data-baseweb="radio"] {
+  align-items:center; justify-content:center; margin:0; border-radius:var(--r-sm);
+  padding:.52rem .2rem; transition:background-color .15s;
 }
-[data-testid="stTabs"] [role="tab"] p,
-[data-testid="stTabs"] [data-baseweb="tab"] p {
-  margin: 0;
-  font-weight: 600;
-  color: inherit;
+[aria-label="工作区导航"] label[data-baseweb="radio"] > div:first-child {
+  position:absolute; opacity:0; width:1px; height:1px;
 }
-[data-testid="stTabs"] [role="tab"]:hover,
-[data-testid="stTabs"] [data-baseweb="tab"]:hover {
-  background: rgba(255,255,255,.85);
-  color: var(--ink-900);
+[aria-label="工作区导航"] label[data-baseweb="radio"] p {
+  color:var(--ink-600); font-weight:600; font-size:.93rem; margin:0;
 }
-[data-testid="stTabs"] [role="tab"][aria-selected="true"],
-[data-testid="stTabs"] [data-baseweb="tab"][aria-selected="true"] {
-  background: linear-gradient(180deg, #FFFFFF 0%, #F6F8FD 100%);
-  color: var(--brand-700);
-  box-shadow: 0 0 0 1px rgba(51,85,209,.16), 0 1px 2px rgba(15,23,42,.08),
-              0 6px 14px -8px rgba(15,23,42,.22);
+[aria-label="工作区导航"] label:hover { background:var(--surface-2); }
+[aria-label="工作区导航"] label:has(input:focus-visible) {outline:2px solid var(--brand-400);}
+[aria-label="工作区导航"] label:has(input:checked) {background:var(--brand-50);}
+[aria-label="工作区导航"] label:has(input:checked) p {color:var(--brand-700);}
+.project-line {
+  display:flex; gap:.8rem; align-items:center; flex-wrap:wrap; justify-content:space-between;
+  padding:.3rem .2rem; color:var(--ink-500); font-size:.87rem;
 }
-[data-testid="stTabs"] [role="tab"][aria-selected="true"] p,
-[data-testid="stTabs"] [data-baseweb="tab"][aria-selected="true"] p {
-  color: var(--brand-700);
+.project-line strong {font-size:1rem; color:var(--ink-800); overflow-wrap:anywhere;}
+.project-line strong:before {
+  content:""; display:inline-block; width:.5rem; height:.5rem; background:var(--jade-600);
+  border-radius:50%; margin-right:.6rem; vertical-align:.12rem;
 }
-/* 去掉 Streamlit 默认的下划线指示条 */
-[data-baseweb="tab-highlight"] {
-  background: transparent !important;
-  height: 0 !important;
-  box-shadow: none !important;
+@media (max-width:640px) {
+  [data-testid="stRadio"] [role="radiogroup"][aria-label="工作区导航"] {grid-template-columns:1fr 1fr;}
+  [aria-label="工作区导航"] label:last-child {grid-column:1/-1;}
+  .wb-masthead__body {padding:1.2rem; gap:.4rem;}
 }
-[data-baseweb="tab-border"] { display: none !important; }
-[data-testid="stTabs"] [data-baseweb="tab-panel"],
-[data-testid="stTabs"] [role="tabpanel"] { padding-top: .4rem; }
 
 /* =========================================================
    8. 卡片：折叠面板
@@ -1251,7 +1227,7 @@ details[data-testid="stExpander"] > div { padding: .95rem 1.2rem 1.1rem; }
 
 def setup_page():
     """注入设计系统样式并渲染页首。"""
-    st.set_page_config(page_title="学术文献研读智能体", layout="wide", page_icon="🎓")
+    st.set_page_config(page_title="学术文献研读助手", layout="wide", page_icon="🎓")
     st.markdown(_CSS, unsafe_allow_html=True)
     st.markdown(
         """
@@ -1259,20 +1235,9 @@ def setup_page():
           <div class="wb-masthead__body">
             <div>
               <div class="wb-eyebrow">Research Workspace</div>
-              <h1 class="wb-masthead__title">
-                <span class="wb-masthead__mark">📖</span>
-                <span>学术文献研读智能体</span>
-              </h1>
-              <p class="wb-masthead__sub">
-                从 arXiv 检索文献，页码级证据研读，多篇对比与可溯源综述。
-              </p>
+              <h1 class="wb-masthead__title">学术文献研读助手</h1>
             </div>
-            <div class="wb-masthead__chips">
-              <span class="wb-chip">🔍 语义检索</span>
-              <span class="wb-chip">📄 页码级引用</span>
-              <span class="wb-chip">📊 多篇对比</span>
-              <span class="wb-chip">☁️ 云端同步</span>
-            </div>
+            <p class="wb-masthead__sub">定选题、查文献、核对证据、准备组会。</p>
           </div>
         </div>
         """,

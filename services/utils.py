@@ -26,7 +26,7 @@ def convert_to_excel(results):
                 "引用数": item.get("citations", 0),
                 "核心贡献 (AI)": contrib,
                 "综合评分 (AI)": score,
-                "真实语义相似度": round(item.get("sim_score", 0), 2),
+                "语义相似度": round(item["sim_score"], 2) if "sim_score" in item else None,
                 "链接": res.entry_id,
                 "摘要": res.summary.replace("\n", " "),
             }
@@ -35,7 +35,9 @@ def convert_to_excel(results):
     df = pd.DataFrame(data)
     output = io.BytesIO()
 
-    with pd.ExcelWriter(output, engine="xlsxwriter") as writer:
+    with pd.ExcelWriter(
+        output, engine="xlsxwriter", engine_kwargs={"options": {"strings_to_formulas": False}}
+    ) as writer:
         df.to_excel(writer, index=False, sheet_name="检索结果")
         workbook = writer.book
         worksheet = writer.sheets["检索结果"]

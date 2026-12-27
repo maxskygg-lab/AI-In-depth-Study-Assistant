@@ -38,18 +38,24 @@ def filter_chat_history(messages, topic_name, limit=None, roles=None):
     return selected if limit is None else selected[-limit:]
 
 
-def chat_history_for_llm(messages, topic_name):
-    """当前主题最近几轮用户与助手对话，按顺序交给模型，使追问能被理解。"""
-    return [
-        {"role": m["role"], "content": m["content"]}
-        for m in filter_chat_history(
-            messages, topic_name, limit=CHAT_HISTORY_MESSAGES, roles=("user", "assistant")
-        )
-    ]
+def chat_history_for_llm(messages, topic_name, scope=None):
+    """检索和生成仅使用同一阅读范围的历史，移除只在上一轮有效的编号。"""
+    history = filter_chat_history(messages, topic_name, roles=("user", "assistant"))
+    if scope is not None:
+        history = [m for m in history if m.get("scope") == scope]
+    result = []
+    for m in history[-CHAT_HISTORY_MESSAGES:]:
+        content = m["content"]
+        if m["role"] == "assistant":
+            content = re.sub(r"\[S\d+(?:,\s*S\d+)*\]", "", content, flags=re.I)
+        result.append({"role": m["role"], "content": content})
+    return result
 
 
 def drop_topic_chat_history(topic_name):
     """删除或清空主题时，一并移除它的对话记录。"""
+    st.session_state.get("review_reports", {}).pop(topic_name, None)
+    st.session_state.get("argument_work", {}).pop(topic_name, None)
     st.session_state.chat_history = [
         m for m in st.session_state.chat_history if m.get("topic") != topic_name
     ]

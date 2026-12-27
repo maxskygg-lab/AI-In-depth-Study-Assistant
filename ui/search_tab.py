@@ -16,14 +16,18 @@ import numpy as np
 import requests
 import streamlit as st
 
+from services.bibliography import bibtex, paper_record, ris
+from services.project import arxiv_key, project_state
+from services.search import build_query, rank_results
+from ui.workspace import HOME, navigate, screening_controls
 from services.embeddings import get_embeddings_model
 from services.llm import get_one_line_contribution, get_paper_score
 from services.log import get_logger
-from services.pdf import download_arxiv_pdf_direct, process_and_add_to_topic
+from services.pdf import add_arxiv_paper, download_arxiv_pdf_direct
+from services.config import PINECONE_API_KEY
 from services.topics import save_topics_to_cloud
 from services.semantic_scholar import (
     fetch_graph_data,
-    preload_top_graphs,
     smart_fetch_citations,
 )
 from services.utils import convert_to_excel, get_pure_arxiv_id
@@ -38,32 +42,74 @@ def _esc(value):
     return html.escape(str(value if value is not None else ""))
 
 
-def render_search_tab(user_api_key, ss_api_key):
-    section_header("🌍 学术检索")
+def _prepare_batch(raw, params, ss_key):
+    items = [{"obj": r, "citations": None} for r in raw]
+    if not items or params["quick"]:
+        return items
+    if "引用量" not in params["mode"]:
+        with st.spinner("正在计算本地语义相似度…"):
+            try:
+                model = get_embeddings_model()
+                vec = np.array(model.embed_query(params["text"]))
+                docs = np.array(model.embed_documents([r.summary for r in raw]))
+                norms = np.linalg.norm(docs, axis=1) * np.linalg.norm(vec)
+                for item, score, norm in zip(items, docs @ vec, norms):
+                    if norm > 0:
+                        item["sim_score"] = float(score / norm) * 100
+            except Exception as exc:
+                logger.warning("semantic_score_failed error=%s", type(exc).__name__)
+                st.warning("暂时无法计算语义相似度，将使用 arXiv 原始顺序或引用与年份排序。")
+    with st.spinner("正在查询引用量…"):
+        counts = smart_fetch_citations(items, ss_key=ss_key)
+        for item in items:
+            item["citations"] = counts.get(item["obj"].entry_id)
+    return items
 
+
+def render_search_tab(user_api_key, ss_api_key):
+    topic = st.session_state.active_topic
+    plan, screens, _ = project_state(st.session_state.notes, topic)
+    launch = st.session_state.pop("launch_query", None)
+    launched = bool(launch and launch[0] == topic)
+    if launched:
+        st.session_state.search_box = launch[1]
+    section_header("学术检索", badge=f"本主题已筛选 {len(screens)} 篇")
+    if plan:
+        st.caption("研究问题　" + plan["question"])
+
+    if "search_box" not in st.session_state:
+        st.session_state.search_box = st.session_state.suggested_query
     with st.container(border=True):
         sq1, sq2 = st.columns([4, 2])
         with sq1:
             search_query = st.text_input(
                 "关键词",
-                value=st.session_state.suggested_query,
+                key="search_box",
                 placeholder="输入关键词，例如: education robot",
                 label_visibility="collapsed",
             )
         with sq2:
             sort_mode = st.selectbox(
                 "排序",
-                ["🔥 相关性", "🌟 综合(相关+质量)", "💎 质量优先", "📅 最新", "📈 引用量"],
+                [
+                    "快速浏览",
+                    "🔥 相关性",
+                    "🌟 综合(相关+影响力)",
+                    "💎 影响力优先",
+                    "📅 最新",
+                    "📈 引用量",
+                ],
                 label_visibility="collapsed",
             )
 
         rel_w = 1.0
-        qual_w = 0.0
-        if sort_mode in ["🌟 综合(相关+质量)", "💎 质量优先"]:
-            # 根据选择的模式，给予不同的初始滑块位置（综合默认60%，质量优先默认20%）
+        if sort_mode == "快速浏览":
+            st.caption("按 arXiv 相关性先取 20 篇，跳过本地模型和引用查询。可切换排序后重新检索。")
+        if sort_mode in ["🌟 综合(相关+影响力)", "💎 影响力优先"]:
+            # 根据选择的模式，给予不同的初始滑块位置（综合默认60%，影响力优先默认20%）
             default_rel = 60 if "综合" in sort_mode else 20
             rel_weight_pct = st.slider(
-                "⚖️ 自定义权重配比 (任意调节，左拉看重质量，右拉看重相关性)",
+                "⚖️ 自定义权重配比 (任意调节，左拉看重影响力，右拉看重相关性)",
                 min_value=0,
                 max_value=100,
                 value=default_rel,
@@ -71,9 +117,8 @@ def render_search_tab(user_api_key, ss_api_key):
                 format="相关性 %d%%",
             )
             rel_w = rel_weight_pct / 100.0
-            qual_w = 1.0 - rel_w
             st.caption(
-                f"💡 当前计算规则：总分 = (真实语义分 × **{rel_w:.2f}**) + (AI质量分 × **{qual_w:.2f}**)"
+                f"语义相似度 {rel_w:.0%} · 引用量与发表年份 {1-rel_w:.0%}。排序分数不代表研究质量。"
             )
 
         with st.expander("⚙️ 高级筛选 (学科/期刊)"):
@@ -98,29 +143,24 @@ def render_search_tab(user_api_key, ss_api_key):
 
         search_clicked = st.button("🚀 检索", use_container_width=True, type="primary")
 
-    if search_clicked and search_query:
+    if (search_clicked or launched) and search_query.strip():
         with st.spinner("正在向 ArXiv 请求数据..."):
             try:
                 asort = arxiv.SortCriterion.Relevance
                 if "最新" in sort_mode:
                     asort = arxiv.SortCriterion.SubmittedDate
 
-                refined = search_query
-                if " " in search_query and "AND" not in search_query and '"' not in search_query:
-                    # 取消了双引号的强制短语匹配，改用 all 字段的 AND 组合，只要论文里包含这些词就统统找出来
-                    refined = " AND ".join([f"all:{w}" for w in search_query.split()])
-                else:
-                    refined = f"({refined})"
-
-                if category_options[selected_category]:
-                    refined += f" AND cat:{category_options[selected_category]}"
-
-                if journal_query.strip():
-                    val = journal_query.strip()
-                    refined += f' AND (jr:"{val}" OR co:"{val}")'
-
-                # --- 新增辅助提示：在界面上显示真实发送给接口的查询语句 ---
-                st.caption(f"🔍 检索指令预览: `{refined}`")
+                refined = build_query(
+                    search_query, category_options[selected_category], journal_query
+                )
+                params = {
+                    "query": refined,
+                    "text": search_query,
+                    "mode": sort_mode,
+                    "weight": rel_w,
+                    "quick": sort_mode == "快速浏览",
+                }
+                limit = 20 if params["quick"] else 100
 
                 # --- 429 防崩溃重试机制 ---
                 max_retries = 3
@@ -130,8 +170,7 @@ def render_search_tab(user_api_key, ss_api_key):
                         raw_gen = arxiv.Client().results(
                             arxiv.Search(query=refined, max_results=2000, sort_by=asort)
                         )
-                        st.session_state.search_generator = raw_gen
-                        raw = list(itertools.islice(raw_gen, 100))
+                        raw = list(itertools.islice(raw_gen, limit))
                         break
                     except Exception as e:
                         if "429" in str(e) and attempt < max_retries - 1:
@@ -146,85 +185,27 @@ def render_search_tab(user_api_key, ss_api_key):
                         "⚠️ 未找到匹配论文。建议：1. 缩减关键词 2. 清空‘期刊名称’筛选框 3. 检查学科分类是否选错。"
                     )
 
-                st.session_state.search_results = [{"obj": r, "citations": None} for r in raw]
+                results = _prepare_batch(raw, params, ss_api_key)
+                rank_results(results, sort_mode, rel_w)
+                st.session_state.update(
+                    search_results=results,
+                    search_generator=raw_gen if len(raw) == limit else None,
+                    last_search=params,
+                    suggested_query=search_query,
+                    focus_paper_id=None,
+                    contributions_cache={},
+                    search_page=1,
+                    ready_zip_path=None,
+                )
+            except Exception as exc:
+                logger.warning("arxiv_search_failed error=%s", type(exc).__name__)
+                st.error("本次检索失败，请稍后重试。如有下方结果，来自上一次成功检索。")
 
-                if st.session_state.search_results:
-                    with st.spinner("正在利用本地向量模型进行底层语义匹配打分..."):
-                        try:
-                            embeddings_model = get_embeddings_model()
-                            # 1. 向量化用户搜索词
-                            query_vec = np.array(embeddings_model.embed_query(search_query))
-                            # 2. 批量提取摘要并向量化
-                            abstracts = [
-                                item["obj"].summary for item in st.session_state.search_results
-                            ]
-                            doc_vecs = np.array(embeddings_model.embed_documents(abstracts))
-                            # 3. 计算余弦相似度公式: (A·B) / (||A|| * ||B||)
-                            norms_doc = np.linalg.norm(doc_vecs, axis=1)
-                            norm_query = np.linalg.norm(query_vec)
-                            similarities = np.dot(doc_vecs, query_vec) / (norms_doc * norm_query)
-                            # 4. 将真实分数转为百分制并写回字典
-                            for idx, item in enumerate(st.session_state.search_results):
-                                item["sim_score"] = float(similarities[idx]) * 100
-                        except Exception as e:
-                            logger.warning("semantic_score_failed error=%s", e)
-                            st.warning(f"本地语义计算异常，将降级使用基础分: {e}")
-                            for item in st.session_state.search_results:
-                                item["sim_score"] = 50.0  # 失败兜底分
-
-                st.session_state.citations_loaded = False
-                st.session_state.contributions_cache = {}
-                st.session_state.focus_paper_id = None
-            except Exception as e:
-                logger.warning("arxiv_search_failed error=%s", e)
-                st.error(f"检索失败: {e}")
-
-        if st.session_state.search_results:
-            with st.spinner("同步引用数..."):
-                id2c = smart_fetch_citations(st.session_state.search_results, ss_key=ss_api_key)
-                for item in st.session_state.search_results:
-                    item["citations"] = id2c.get(item["obj"].entry_id, 0)
-
-                if "引用量" in sort_mode:
-                    st.session_state.search_results.sort(
-                        key=lambda x: x["citations"] or 0, reverse=True
-                    )
-                elif "质量优先" in sort_mode or "综合" in sort_mode:
-                    current_year = datetime.now().year
-                    for idx, item in enumerate(st.session_state.search_results):
-                        rel_score = item.get("sim_score", 50.0)
-
-                        cites = item["citations"] or 0
-                        cite_score = (math.log10(cites + 1) / 3.0) * 100
-
-                        pub_year = item["obj"].published.year
-                        age = max(0, current_year - pub_year)
-
-                        # 针对不同模式计算时效补偿
-                        if "质量优先" in sort_mode:
-                            time_bonus = 0
-                            if age == 0:
-                                time_bonus = 40
-                            elif age == 1:
-                                time_bonus = 20
-                            elif age == 2:
-                                time_bonus = 10
-                        else:
-                            time_bonus = max(0, 30 - age * 10)
-
-                        quality_score = min(100.0, cite_score + time_bonus)
-
-                        # 融合真实语义分与质量分
-                        item["total_score"] = (rel_score * rel_w) + (quality_score * qual_w)
-
-                    st.session_state.search_results.sort(
-                        key=lambda x: x.get("total_score", 0), reverse=True
-                    )
-
-                st.session_state.citations_loaded = True
-
-            st.success(f"✅ 完成，找到 {len(st.session_state.search_results)} 篇")
-            preload_top_graphs(st.session_state.search_results, ss_key=ss_api_key, top_n=3)
+    params = st.session_state.get("last_search") or {}
+    if params:
+        st.caption(f"当前结果 · {params['mode']}　｜　{params['query']}")
+    if plan and plan["project"]["plan"].get("criteria"):
+        st.info("筛选标准　" + plan["project"]["plan"]["criteria"])
 
     # ── 图谱区：聚焦论文在列表中时就地渲染（贴在论文卡片下方），否则回退到列表上方 ──
     def render_graph_section():
@@ -286,13 +267,16 @@ def render_search_tab(user_api_key, ss_api_key):
                     ga, gb, gc = st.columns(3)
                     with ga:
                         if arxiv_id and st.button(
-                            "⬇️ 入库", type="primary", use_container_width=True, key="ginfo_dl"
+                            "⬇️ 入库",
+                            type="primary",
+                            use_container_width=True,
+                            key="ginfo_dl",
+                            disabled=not PINECONE_API_KEY,
                         ):
                             with st.spinner("下载中..."):
                                 try:
-                                    pdf_path = download_arxiv_pdf_direct(arxiv_id)
-                                    if process_and_add_to_topic(
-                                        pdf_path,
+                                    if add_arxiv_paper(
+                                        arxiv_id,
                                         info["title"],
                                         user_api_key,
                                         topic_name=target_topic,
@@ -335,163 +319,208 @@ def render_search_tab(user_api_key, ss_api_key):
             badge=f"⚡ 缓存 {len(st.session_state.citations_global_cache)} 篇",
         )
 
-        col_excel, col_score, col_pdf = st.columns(3)
+        with st.expander("引用导出 · BibTeX / RIS"):
+            results = {item["obj"].entry_id: item for item in st.session_state.search_results}
+            chosen = st.multiselect(
+                "选择需要引用的论文",
+                list(results),
+                format_func=lambda uid: results[uid]["obj"].title,
+                placeholder="留空导出全部已加载的论文",
+            )
+            selected = [results[uid] for uid in chosen] if chosen else list(results.values())
+            st.caption(f"共 {len(selected)} 条 arXiv 预印本记录。投稿前请核对正式发表版本与 DOI。")
+            bib, zotero = st.columns(2)
+            bib.download_button(
+                "下载 BibTeX · LaTeX",
+                bibtex(selected),
+                "references.bib",
+                "application/x-bibtex",
+                use_container_width=True,
+            )
+            zotero.download_button(
+                "下载 RIS · Zotero / EndNote",
+                ris(selected),
+                "references.ris",
+                "application/x-research-info-systems",
+                use_container_width=True,
+            )
 
-        with col_excel:
-            with st.container(border=True):
-                st.write("📊 **导出数据**")
-                st.download_button(
-                    label="📥 下载 Excel 表格",
-                    data=convert_to_excel(st.session_state.search_results),
-                    file_name=f"ArXiv_Search_{datetime.now().strftime('%m%d_%H%M')}.xlsx",
-                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    use_container_width=True,
-                )
+        with st.expander("批量操作 · Excel、AI 评分与 PDF 打包"):
+            col_excel, col_score, col_pdf = st.columns(3)
 
-        with col_score:
-            with st.container(border=True):
-                score_num = st.number_input(
-                    "⭐ **打分数量 (篇)**",
-                    min_value=1,
-                    max_value=max(1, len(st.session_state.search_results)),
-                    value=min(20, len(st.session_state.search_results)),
-                    step=1,
-                    key="batch_score_n",
-                )
-                if st.button(f"🚀 开始打分 (前 {score_num} 篇)", use_container_width=True):
-                    with st.spinner(
-                        f"🚀 正在后台并行请求 DeepSeek 给前 {score_num} 篇打分，请耐心等待..."
-                    ):
-                        to_process = st.session_state.search_results[:score_num]
-                        pending = [
-                            p
-                            for p in to_process
-                            if p["obj"].title[:60] not in st.session_state.score_cache
-                        ]
-                        if pending:
-                            with ThreadPoolExecutor(max_workers=5) as pool:
-                                futures = {
-                                    pool.submit(
-                                        get_paper_score,
-                                        p["obj"].entry_id,
-                                        p["obj"].title,
-                                        p["obj"].summary,
-                                        user_api_key,
-                                        ss_api_key,
-                                    ): p["obj"].title[:60]
-                                    for p in pending
-                                }
-                                for future in as_completed(futures):
-                                    key = futures[future]
-                                    try:
-                                        st.session_state.score_cache[key] = future.result()
-                                    except Exception as e:
-                                        logger.debug(
-                                            "paper_score_task_failed title=%s error=%s", key, e
-                                        )
-                                        st.session_state.score_cache[key] = "（打分失败）"
-                    st.success(f"✅ 前 {score_num} 篇论文已打分完毕！")
-                    time.sleep(2)
-                    st.rerun()
+            with col_excel:
+                with st.container(border=True):
+                    st.write("📊 **导出数据**")
+                    st.download_button(
+                        label="📥 下载 Excel 表格",
+                        data=convert_to_excel(st.session_state.search_results),
+                        file_name=f"ArXiv_Search_{datetime.now().strftime('%m%d_%H%M')}.xlsx",
+                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        use_container_width=True,
+                    )
 
-        with col_pdf:
-            with st.container(border=True):
-                st.write("📦 **下载原文范围 (篇)**")
-                c_dl_1, c_dl_2 = st.columns(2)
-                with c_dl_1:
-                    dl_start = st.number_input(
-                        "从第",
+            with col_score:
+                with st.container(border=True):
+                    score_num = st.number_input(
+                        "⭐ **打分数量 (篇)**",
                         min_value=1,
                         max_value=max(1, len(st.session_state.search_results)),
-                        value=1,
+                        value=min(20, len(st.session_state.search_results)),
                         step=1,
-                        key="batch_dl_start",
+                        key="batch_score_n",
                     )
-                with c_dl_2:
-                    dl_end = st.number_input(
-                        "到第",
-                        min_value=dl_start,
-                        max_value=max(dl_start, len(st.session_state.search_results)),
-                        value=max(
-                            dl_start, min(dl_start + 9, len(st.session_state.search_results))
-                        ),
-                        step=1,
-                        key="batch_dl_end",
-                    )
+                    if st.button(f"🚀 开始打分 (前 {score_num} 篇)", use_container_width=True):
+                        with st.spinner(
+                            f"🚀 正在后台并行请求 DeepSeek 给前 {score_num} 篇打分，请耐心等待..."
+                        ):
+                            to_process = st.session_state.search_results[:score_num]
+                            pending = [
+                                p
+                                for p in to_process
+                                if p["obj"].title[:60] not in st.session_state.score_cache
+                            ]
+                            if pending:
+                                with ThreadPoolExecutor(max_workers=5) as pool:
+                                    futures = {
+                                        pool.submit(
+                                            get_paper_score,
+                                            p["obj"].entry_id,
+                                            p["obj"].title,
+                                            p["obj"].summary,
+                                            user_api_key,
+                                            ss_api_key,
+                                        ): p["obj"].title[:60]
+                                        for p in pending
+                                    }
+                                    for future in as_completed(futures):
+                                        key = futures[future]
+                                        try:
+                                            st.session_state.score_cache[key] = future.result()
+                                        except Exception as e:
+                                            logger.debug(
+                                                "paper_score_task_failed title=%s error=%s", key, e
+                                            )
+                                            st.session_state.score_cache[key] = "（打分失败）"
+                        st.success(f"✅ 前 {score_num} 篇论文已打分完毕！")
+                        time.sleep(2)
+                        st.rerun()
 
-                if st.button(f"🔄 打包 ZIP ({dl_start}-{dl_end} 篇)", use_container_width=True):
-                    # ==========================
-                    # ==========================
-                    import zipfile
-
-                    # 使用硬盘临时文件替代内存缓冲
-                    temp_zip_path = os.path.join(
-                        tempfile.gettempdir(), f"arxiv_batch_{uuid.uuid4().hex[:8]}.zip"
-                    )
-                    to_dl = st.session_state.search_results[dl_start - 1 : dl_end]
-                    dl_total = len(to_dl)
-
-                    # 使用状态文本与进度条，保证网页实时与后台通讯
-                    status_text = st.empty()
-                    progress_bar = st.progress(0)
-
-                    with zipfile.ZipFile(temp_zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
-                        for idx, item in enumerate(to_dl):
-                            res = item["obj"]
-                            status_text.text(
-                                f"📥 正在提取并压缩 ({idx+1}/{dl_total}): {res.title[:25]}..."
-                            )
-                            try:
-                                # 增加 1.5 秒安全休眠，防高并发触发 ArXiv 的防 DDoS 封锁
-                                time.sleep(1.5)
-                                p_path = download_arxiv_pdf_direct(res.entry_id)
-                                safe_title = re.sub(r'[\\/*?:"<>|]', "", res.title)[:50]
-                                # 文件名加上原始排名序号，方便对应
-                                filename = f"{dl_start + idx}_{safe_title}.pdf"
-                                zf.write(p_path, arcname=filename)
-                                os.remove(p_path)
-                            except Exception as e:
-                                logger.debug("pdf_pack_skip title=%s error=%s", res.title[:60], e)
-                            # 每次循环更新进度，维持前端存活
-                            progress_bar.progress((idx + 1) / dl_total)
-
-                    status_text.text("✅ 打包完成！正在生成最终下载链接...")
-
-                    # 保留文件路径，而不是将几百兆数据塞进内存变量
-                    st.session_state.ready_zip_path = temp_zip_path
-                    st.session_state.ready_zip_name = f"ArXiv_PDFs_{dl_start}to{dl_end}_{datetime.now().strftime('%m%d_%H%M')}.zip"
-                    # ==========================
-                    # ==========================
-
-                # 如果缓存里有打包好的文件路径，打开文件流供按钮下载，零内存占用！
-                if st.session_state.get("ready_zip_path") and os.path.exists(
-                    st.session_state.get("ready_zip_path")
-                ):
-                    with open(st.session_state.ready_zip_path, "rb") as f:
-                        st.download_button(
-                            label="✅ 点击下载压缩包",
-                            data=f,
-                            file_name=st.session_state.ready_zip_name,
-                            mime="application/zip",
-                            use_container_width=True,
-                            type="primary",
+            with col_pdf:
+                with st.container(border=True):
+                    st.write("📦 **下载原文范围 (篇)**")
+                    c_dl_1, c_dl_2 = st.columns(2)
+                    with c_dl_1:
+                        dl_start = st.number_input(
+                            "从第",
+                            min_value=1,
+                            max_value=max(1, len(st.session_state.search_results)),
+                            value=1,
+                            step=1,
+                            key="batch_dl_start",
+                        )
+                    with c_dl_2:
+                        dl_end = st.number_input(
+                            "到第",
+                            min_value=dl_start,
+                            max_value=max(dl_start, len(st.session_state.search_results)),
+                            value=max(
+                                dl_start, min(dl_start + 9, len(st.session_state.search_results))
+                            ),
+                            step=1,
+                            key="batch_dl_end",
                         )
 
-        st.markdown("---")
+                    if st.button(f"🔄 打包 ZIP ({dl_start}-{dl_end} 篇)", use_container_width=True):
+                        # ==========================
+                        # ==========================
+                        import zipfile
 
-        for i, item in enumerate(st.session_state.search_results):
+                        # 使用硬盘临时文件替代内存缓冲
+                        temp_zip_path = os.path.join(
+                            tempfile.gettempdir(), f"arxiv_batch_{uuid.uuid4().hex[:8]}.zip"
+                        )
+                        to_dl = st.session_state.search_results[dl_start - 1 : dl_end]
+                        dl_total = len(to_dl)
+
+                        # 使用状态文本与进度条，保证网页实时与后台通讯
+                        status_text = st.empty()
+                        progress_bar = st.progress(0)
+
+                        with zipfile.ZipFile(temp_zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+                            for idx, item in enumerate(to_dl):
+                                res = item["obj"]
+                                status_text.text(
+                                    f"📥 正在提取并压缩 ({idx+1}/{dl_total}): {res.title[:25]}..."
+                                )
+                                try:
+                                    # 增加 1.5 秒安全休眠，防高并发触发 ArXiv 的防 DDoS 封锁
+                                    time.sleep(1.5)
+                                    p_path = download_arxiv_pdf_direct(res.entry_id)
+                                    safe_title = re.sub(r'[\\/*?:"<>|]', "", res.title)[:50]
+                                    # 文件名加上原始排名序号，方便对应
+                                    filename = f"{dl_start + idx}_{safe_title}.pdf"
+                                    zf.write(p_path, arcname=filename)
+                                    os.remove(p_path)
+                                except Exception as e:
+                                    logger.debug(
+                                        "pdf_pack_skip title=%s error=%s", res.title[:60], e
+                                    )
+                                # 每次循环更新进度，维持前端存活
+                                progress_bar.progress((idx + 1) / dl_total)
+
+                        status_text.text("✅ 打包完成！正在生成最终下载链接...")
+
+                        # 保留文件路径，而不是将几百兆数据塞进内存变量
+                        st.session_state.ready_zip_path = temp_zip_path
+                        st.session_state.ready_zip_name = f"ArXiv_PDFs_{dl_start}to{dl_end}_{datetime.now().strftime('%m%d_%H%M')}.zip"
+                        # ==========================
+                        # ==========================
+
+                    # 如果缓存里有打包好的文件路径，打开文件流供按钮下载，零内存占用！
+                    if st.session_state.get("ready_zip_path") and os.path.exists(
+                        st.session_state.get("ready_zip_path")
+                    ):
+                        with open(st.session_state.ready_zip_path, "rb") as f:
+                            st.download_button(
+                                label="✅ 点击下载压缩包",
+                                data=f,
+                                file_name=st.session_state.ready_zip_name,
+                                mime="application/zip",
+                                use_container_width=True,
+                                type="primary",
+                            )
+
+        results = st.session_state.search_results
+        pages = math.ceil(len(results) / 10)
+        nav, home = st.columns([2, 1])
+        page = nav.selectbox(
+            "结果页",
+            list(range(1, pages + 1)),
+            format_func=lambda p: f"第 {p} / {pages} 页　·　每页 10 篇",
+            key="search_page",
+            label_visibility="collapsed",
+        )
+        home.button("回工作台查看清单", on_click=navigate, args=(HOME,), use_container_width=True)
+        start = (page - 1) * 10
+        for i, item in enumerate(results[start : start + 10], start):
             res = item["obj"]
             cites = item["citations"]
             cite_html = (
                 f"<span class='cite-badge'>{cites}</span>"
                 if cites is not None
-                else "<span class='cite-loading'>加载中…</span>"
+                else "<span class='cite-loading'>未获取</span>"
             )
             is_focused = st.session_state.focus_paper_id == res.entry_id
-            with st.expander(f"#{i+1} {res.title} ({res.published.year})", expanded=is_focused):
-                sim_display = f" | 🎯 匹配度: {round(item.get('sim_score', 0), 1)}%"
+            prior = screens.get(arxiv_key(res.entry_id))
+            flag = f"【{prior['project']['decision']}】" if prior else ""
+            with st.expander(
+                f"#{i+1} {flag}{res.title} ({res.published.year})", expanded=is_focused
+            ):
+                sim_display = (
+                    f" | 语义相似度 {item['sim_score']:.1f}" if "sim_score" in item else ""
+                )
                 st.markdown(
-                    f"**{', '.join([a.name for a in res.authors])}** | "
+                    f"**{_esc(', '.join([a.name for a in res.authors]))}** | "
                     f"{res.published.strftime('%Y-%m-%d')} | 引用：{cite_html}{sim_display}",
                     unsafe_allow_html=True,
                 )
@@ -517,12 +546,12 @@ def render_search_tab(user_api_key, ss_api_key):
                         f'<div class="contribution-box">{box_content}</div>', unsafe_allow_html=True
                     )
                 with cg:
-                    if st.button("✨ 摘要", key=f"contrib_{i}"):
+                    if st.button("✨ 摘要", key=f"contrib_{i}", disabled=not user_api_key):
                         with st.spinner("分析..."):
                             get_one_line_contribution(res.summary, res.title, user_api_key)
                         st.rerun()
                 with cs:
-                    if st.button("⭐ 打分", key=f"score_{i}"):
+                    if st.button("⭐ 打分", key=f"score_{i}", disabled=not user_api_key):
                         with st.spinner("获取SS数据并打分..."):
                             score = get_paper_score(
                                 res.entry_id, res.title, res.summary, user_api_key, ss_api_key
@@ -533,15 +562,21 @@ def render_search_tab(user_api_key, ss_api_key):
                     f'<div class="abstract-box"><b>摘要：</b>{_esc(res.summary.replace(chr(10), " "))}</div>',
                     unsafe_allow_html=True,
                 )
+                with st.popover("调整筛选" if prior else "记录筛选决定"):
+                    screening_controls(
+                        paper_record(res),
+                        prior,
+                        params.get("query", ""),
+                        f"result_{topic}_{i}_{res.entry_id}",
+                    )
                 b1, b2, b3 = st.columns(3)
                 with b1:
                     st.markdown(f"[🔗 ArXiv]({res.entry_id})")
                 with b2:
-                    if st.button("⬇️ 下载入库", key=f"dl_{i}"):
+                    if st.button("⬇️ 下载入库", key=f"dl_{i}", disabled=not PINECONE_API_KEY):
                         with st.spinner("下载解析..."):
                             try:
-                                pdf_path = download_arxiv_pdf_direct(res.entry_id)
-                                if process_and_add_to_topic(pdf_path, res.title, user_api_key):
+                                if add_arxiv_paper(res.entry_id, res.title, user_api_key):
                                     save_topics_to_cloud()
                                     st.success("入库成功！")
                             except Exception as e:
@@ -560,66 +595,18 @@ def render_search_tab(user_api_key, ss_api_key):
                 if is_focused:
                     render_graph_section()
 
-    if st.session_state.search_generator:
-        st.markdown("---")
-        if st.button("🔽 加载更多 100 篇...", use_container_width=True):
-            with st.spinner("正在拉取新论文摘要并计算语义分数..."):
-                more_raw = list(itertools.islice(st.session_state.search_generator, 100))
-                if more_raw:
-                    new_results = [{"obj": r, "citations": None} for r in more_raw]
-
-                    try:
-                        embeddings_model = get_embeddings_model()
-                        query_vec = np.array(embeddings_model.embed_query(search_query))
-                        abstracts = [item["obj"].summary for item in new_results]
-                        doc_vecs = np.array(embeddings_model.embed_documents(abstracts))
-                        norms_doc = np.linalg.norm(doc_vecs, axis=1)
-                        norm_query = np.linalg.norm(query_vec)
-                        similarities = np.dot(doc_vecs, query_vec) / (norms_doc * norm_query)
-                        for idx, item in enumerate(new_results):
-                            item["sim_score"] = float(similarities[idx]) * 100
-                    except Exception as e:
-                        logger.warning("load_more_semantic_score_failed error=%s", e)
-                        for item in new_results:
-                            item["sim_score"] = 50.0
-
-                    id2c = smart_fetch_citations(new_results, ss_key=ss_api_key)
-                    for item in new_results:
-                        item["citations"] = id2c.get(item["obj"].entry_id, 0)
-                    st.session_state.search_results.extend(new_results)
-
-                    if "引用量" in sort_mode:
-                        st.session_state.search_results.sort(
-                            key=lambda x: x["citations"] or 0, reverse=True
-                        )
-                    elif "质量优先" in sort_mode or "综合" in sort_mode:
-                        current_year = datetime.now().year
-                        for idx, item in enumerate(st.session_state.search_results):
-                            rel_score = item.get("sim_score", 50.0)
-
-                            cites = item["citations"] or 0
-                            cite_score = (math.log10(cites + 1) / 3.0) * 100
-
-                            pub_year = item["obj"].published.year
-                            age = max(0, current_year - pub_year)
-
-                            if "质量优先" in sort_mode:
-                                time_bonus = 0
-                                if age == 0:
-                                    time_bonus = 40
-                                elif age == 1:
-                                    time_bonus = 20
-                                elif age == 2:
-                                    time_bonus = 10
-                            else:
-                                time_bonus = max(0, 30 - age * 10)
-
-                            quality_score = min(100.0, cite_score + time_bonus)
-                            item["total_score"] = (rel_score * rel_w) + (quality_score * qual_w)
-
-                        st.session_state.search_results.sort(
-                            key=lambda x: x.get("total_score", 0), reverse=True
-                        )
+    if st.session_state.search_generator and params:
+        limit = 20 if params["quick"] else 100
+        if st.button(f"继续加载 {limit} 篇", use_container_width=True):
+            with st.spinner("正在加载同一检索式的后续结果…"):
+                try:
+                    raw = list(itertools.islice(st.session_state.search_generator, limit))
+                    batch = _prepare_batch(raw, params, ss_api_key)
+                    st.session_state.search_results.extend(batch)
+                    rank_results(st.session_state.search_results, params["mode"], params["weight"])
+                    if len(raw) < limit:
+                        st.session_state.search_generator = None
                     st.rerun()
-                else:
-                    st.info("✨ 到底啦。")
+                except Exception as exc:
+                    logger.warning("load_more_failed error=%s", type(exc).__name__)
+                    st.warning("加载失败，已保留当前结果。")

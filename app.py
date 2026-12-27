@@ -1,36 +1,17 @@
-import importlib
-
 import streamlit as st
 
-# ================= 1. 环境检查与导入 =================
-_REQUIRED_MODULES = (
-    "langchain_community",
-    "fitz",
-    "langchain_openai",
-    "langchain_community.embeddings",
-    "langchain_pinecone",
-    "rank_bm25",
-    "sentence_transformers",
-)
-for _module in _REQUIRED_MODULES:
-    try:
-        importlib.import_module(_module)
-    except ImportError as e:
-        st.error(
-            f"🚑 环境缺失库 -> {e.name}. 请运行: pip install langchain-openai sentence-transformers pymupdf langchain-pinecone pinecone-client rank_bm25"
-        )
-        st.stop()
-
-from services.config import SS_API_KEY, USER_API_KEY
+from services.config import PINECONE_API_KEY, SS_API_KEY, USER_API_KEY
 from services.digests import load_digests_from_cloud
 from services.log import get_logger, setup_logging
 from services.manifests import load_manifests_from_cloud
 from services.notes import retry_unsynced_notes, sync_notes_from_cloud
 from services.topics import load_topics_from_cloud
+from ui.argument_tab import render_argument_tab
 from ui.layout import setup_page
 from ui.notes_tab import render_notes_tab
 from ui.read_tab import render_read_tab
-from ui.search_tab import render_search_tab
+from ui.home import render_home
+from ui.workspace import HOME, SEARCH, READ, ARGUE, NOTES
 from ui.sidebar import render_sidebar
 
 setup_logging()
@@ -51,7 +32,6 @@ defaults = {
     "topics": {"default_topic": {"files": [], "chunks": [], "db": None}},
     "active_topic": "default_topic",
     "notes": [],
-    "pending_note": None,
     "notes_synced": False,  # 本次会话是否已从云端拉取过笔记
     "notes_unsynced": [],  # 尚未成功写入云端、待重试的笔记
     "notes_last_error": None,
@@ -71,17 +51,17 @@ if not st.session_state.get("topics_loaded"):
     st.session_state["topics_loaded"] = True
 
 # --- 启动时恢复页级清单（每个会话一次；失败不阻塞应用启动） ---
-if not st.session_state.get("manifests_loaded"):
+if PINECONE_API_KEY and not st.session_state.get("manifests_loaded"):
     load_manifests_from_cloud()
     st.session_state["manifests_loaded"] = True
 
 # --- 启动时取回云端论文摘要（每个会话一次；命中签名即复用，首问不再重新生成） ---
-if not st.session_state.get("digests_loaded"):
+if PINECONE_API_KEY and not st.session_state.get("digests_loaded"):
     load_digests_from_cloud()
     st.session_state["digests_loaded"] = True
 
 # --- 启动时同步云端笔记（每个会话一次；失败不阻塞应用启动） ---
-if not st.session_state.get("notes_synced"):
+if PINECONE_API_KEY and not st.session_state.get("notes_synced"):
     try:
         with st.spinner("正在同步云端笔记..."):
             sync_notes_from_cloud()
@@ -96,13 +76,48 @@ if not st.session_state.get("notes_synced"):
 user_api_key, ss_api_key = render_sidebar(USER_API_KEY, SS_API_KEY)
 
 # ================= 4. 主界面 =================
-tab_main, tab_read, tab_notes = st.tabs(["🔍 学术检索 & 图谱", "📖 研读空间", "📌 我的笔记"])
+topic = st.session_state.active_topic
+if st.session_state.get("current_workspace_topic", topic) != topic:
+    st.session_state.update(
+        search_results=[],
+        search_generator=None,
+        focus_paper_id=None,
+        suggested_query="",
+        last_search=None,
+        workspace_page=HOME,
+        search_page=1,
+    )
+    for key in (
+        "use_live_matrix",
+        "launch_query",
+        "launch_paper",
+        "launch_review",
+        "project_notice",
+        "ready_zip_path",
+        "ready_zip_name",
+        "search_box",
+    ):
+        st.session_state.pop(key, None)
+st.session_state.current_workspace_topic = topic
+if st.session_state.get("project_notice"):
+    st.warning(st.session_state.project_notice)
 
-with tab_main:
+page = st.radio(
+    "工作区导航",
+    [HOME, SEARCH, READ, ARGUE, NOTES],
+    key="workspace_page",
+    horizontal=True,
+    label_visibility="collapsed",
+)
+if page == HOME:
+    render_home(user_api_key)
+elif page == SEARCH:
+    from ui.search_tab import render_search_tab
+
     render_search_tab(user_api_key, ss_api_key)
-
-with tab_read:
+elif page == READ:
     render_read_tab(user_api_key, ss_api_key)
-
-with tab_notes:
+elif page == ARGUE:
+    render_argument_tab(user_api_key)
+else:
     render_notes_tab()

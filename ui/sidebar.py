@@ -5,6 +5,7 @@ import tempfile
 
 import streamlit as st
 
+from services.config import PINECONE_API_KEY
 from services.context import drop_topic_chat_history
 from services.digests import delete_digests_for_topic
 from services.log import get_logger
@@ -26,7 +27,8 @@ logger = get_logger("ui.sidebar")
 
 
 def _persist_topics(removed=None):
-    save_topics_to_cloud(removed=removed)
+    if PINECONE_API_KEY:
+        save_topics_to_cloud(removed=removed)
 
 
 def _clear_local_topic_caches(topic_name):
@@ -52,8 +54,9 @@ def render_sidebar(user_api_key, ss_api_key):
             """,
             unsafe_allow_html=True,
         )
-        st.success("🚀 高速调研模式已激活")
-        if workspace_is_shared():
+        if not PINECONE_API_KEY:
+            st.info("当前为会话模式。计划和筛选可用，PDF 入库与跨设备同步需要 Pinecone。")
+        if PINECONE_API_KEY and workspace_is_shared():
             st.warning(
                 "⚠️ 未启用登录鉴权：所有访问者共用同一个工作区，主题和笔记互相可见。"
                 "本地使用可忽略；公开部署时请在 Streamlit Community Cloud 的应用设置中开启 "
@@ -74,7 +77,12 @@ def render_sidebar(user_api_key, ss_api_key):
             if st.session_state.active_topic in tnames
             else 0
         )
-        chosen = st.selectbox("当前主题", tnames, index=aidx)
+        chosen = st.selectbox(
+            "当前主题",
+            tnames,
+            index=aidx,
+            format_func=lambda t: "默认主题" if t == "default_topic" else t,
+        )
         if chosen != st.session_state.active_topic:
             st.session_state.active_topic = chosen
             _persist_topics()
@@ -92,10 +100,11 @@ def render_sidebar(user_api_key, ss_api_key):
                     _persist_topics()
                     st.rerun()
 
-        if len(st.session_state.topics) > 1:
+        if PINECONE_API_KEY and len(st.session_state.topics) > 1:
             allow_delete = confirm_destructive(
-                "我确认删除当前主题及其云端数据", "confirm_topic_delete"
+                "我确认删除主题与论文，保留计划、清单和笔记", "confirm_topic_delete"
             )
+            st.caption("删除主题会保留笔记、计划和筛选记录。需要移除时请前往「我的笔记」。")
             if st.button(f"🗑️ 删除「{st.session_state.active_topic}」", disabled=not allow_delete):
                 deleted = st.session_state.active_topic
                 # 先清云端数据；失败则保留主题，否则会被「发现已有主题」重新扫回来
@@ -105,19 +114,20 @@ def render_sidebar(user_api_key, ss_api_key):
                     del st.session_state.topics[deleted]
                     st.session_state.active_topic = list(st.session_state.topics.keys())[0]
                     drop_topic_chat_history(deleted)
+                    st.session_state.get("plan_drafts", {}).pop(deleted, None)
                     delete_digests_for_topic(deleted)  # 摘要缓存可再生，尽力清理，不阻塞删除
                     _clear_local_topic_caches(deleted)
                     _persist_topics(removed=[deleted])
                     st.rerun()
 
         sync = st.session_state.get("topics_sync")
-        if sync:
+        if sync and PINECONE_API_KEY:
             if sync.get("ok"):
                 st.caption(f"☁️ 主题同步：{sync.get('action')} {sync.get('count', 0)} 个")
             else:
                 st.caption(f"⚠️ 主题同步失败：{sync.get('error') or '未知错误'}")
 
-        if st.button(
+        if PINECONE_API_KEY and st.button(
             "🔎 从云端发现已有主题",
             help="扫描已入库论文的 topic 元数据，找回未出现在主题列表中的主题",
         ):
@@ -132,12 +142,12 @@ def render_sidebar(user_api_key, ss_api_key):
         ts = active_topic_data()
         # 启动时从云端自动恢复一次本主题的已入库论文（重开页面可继续研读）
         _rk = f"_restored_{st.session_state.active_topic}"
-        if not ts["files"] and not st.session_state.get(_rk):
+        if PINECONE_API_KEY and not ts["files"] and not st.session_state.get(_rk):
             st.session_state[_rk] = True
             with st.spinner("正在从云端恢复已入库论文..."):
                 restore_topic_from_pinecone(st.session_state.active_topic)
                 ts = active_topic_data()
-        if not ts["files"]:
+        if PINECONE_API_KEY and not ts["files"]:
             if st.button("🔄 从云端恢复本主题", help="重开页面后拉取已入库论文"):
                 with st.spinner("恢复中..."):
                     restore_topic_from_pinecone(st.session_state.active_topic, verbose=True)
@@ -189,6 +199,8 @@ def render_sidebar(user_api_key, ss_api_key):
                 delete_digests_for_topic(cleared_topic)
                 st.rerun()
 
+        if not PINECONE_API_KEY:
+            return user_api_key, ss_api_key
         st.markdown("---")
         st.subheader("📥 上传 PDF")
         uploaded_file = st.file_uploader("拖入 PDF", type="pdf")

@@ -8,26 +8,21 @@ import streamlit as st
 from services import qa
 from services.context import (
     chat_history_for_llm,
-    cited_page_coverage,
-    collect_cited_chunks,
-    expand_to_pages,
     filter_chat_history,
-    format_digests,
-    get_paper_digests,
     is_completeness_question,
 )
-from services.llm import get_deepseek_llm
 from services.log import get_logger
-from services.notes import save_note_to_cloud
+from services.notes import answer_note_content, save_note_to_cloud
 from services.pdf import reconstruct_manifest_from_chunks
 from services.vectorstore import active_topic_data
 from ui.layout import section_header
+from ui.review_panel import render_review_panel
 
 logger = get_logger("ui.read")
 SCOPE_ALL = "🌐 全库综合 (对比/综述)"
 
 
-def _render_source_cards(cards, retrieval_queries=None, timings=None):
+def _render_source_cards(cards, retrieval_queries=None, timings=None, turn_id=None):
     if retrieval_queries:
         st.caption("检索式：" + " ｜ ".join(f"`{q}`" for q in retrieval_queries))
     if timings and timings.get("total") is not None:
@@ -40,9 +35,60 @@ def _render_source_cards(cards, retrieval_queries=None, timings=None):
     if not cards:
         st.caption("本次回答没有可核验的 [S#] 原文引用。")
         return
-    for card in cards:
-        st.markdown(f"**{card['label']}**")
-        st.caption(card["snippet"])
+    if turn_id:
+        options = {c["sid"]: c for c in cards}
+        sid = st.selectbox(
+            "查看本轮引用的入库原文",
+            list(options),
+            format_func=lambda key: options[key]["label"],
+            key=f"source_{turn_id}",
+        )
+        card = options[sid]
+        st.text(card.get("text") or card["snippet"])
+        st.caption("显示模型本轮看到的页内文本，可能有截断。引用编号仅在本轮有效。")
+    else:
+        for card in cards:
+            st.markdown(f"**{card['label']}**")
+            st.caption(card["snippet"])
+
+
+def _answer_actions(msg):
+    """把引用、问题和保存操作绑定在同一轮，回看历史时也能存笔记。"""
+    turn_id = msg.get("turn_id")
+    if msg.get("warning"):
+        st.warning(msg["warning"])
+    if msg.get("sources") or msg.get("retrieval_queries"):
+        with st.expander("📚 引用来源与检索依据", expanded=False):
+            _render_source_cards(
+                msg.get("sources", []), msg.get("retrieval_queries"), msg.get("timings"), turn_id
+            )
+    if not turn_id:
+        return
+    if any(n["id"] == turn_id for n in st.session_state.notes):
+        st.caption("已加入「我的笔记」")
+        return
+    with st.popover("📌 存笔记"):
+        raw = st.text_input(
+            "标签（可选）", placeholder="核心算法，实验结果", key=f"note_tags_{turn_id}"
+        )
+        if st.button("保存回答与来源", key=f"save_answer_{turn_id}"):
+            answer = msg["content"]
+            if msg.get("warning"):
+                answer += "\n\n> " + msg["warning"]
+            note = {
+                "id": turn_id,
+                "content": answer_note_content(answer, msg["sources"], msg["retrieval_queries"]),
+                "question": msg["question"],
+                "tags": [tag.strip() for tag in raw.replace("，", ",").split(",") if tag.strip()],
+                "topic": msg["topic"],
+                "ts": datetime.now().strftime("%Y-%m-%d %H:%M"),
+            }
+            st.session_state.notes.append(note)
+            if save_note_to_cloud(note):
+                st.toast("已保存并同步到云端", icon="📌")
+            else:
+                st.toast("笔记已暂存，云端同步失败，可先导出备份", icon="⚠️")
+            st.rerun()
 
 
 def _run_turn(prompt, mode, t, topic_name, selected_scope, user_api_key, ss_api_key):
@@ -50,8 +96,11 @@ def _run_turn(prompt, mode, t, topic_name, selected_scope, user_api_key, ss_api_
         st.error("请先在左侧上传 PDF 或从检索页下载论文入库！")
         return
 
-    history = chat_history_for_llm(st.session_state.chat_history, topic_name)
-    st.session_state.chat_history.append({"role": "user", "content": prompt, "topic": topic_name})
+    history = chat_history_for_llm(st.session_state.chat_history, topic_name, selected_scope)
+    turn_id = uuid.uuid4().hex
+    st.session_state.chat_history.append(
+        {"role": "user", "content": prompt, "topic": topic_name, "scope": selected_scope}
+    )
     with st.chat_message("user"):
         st.markdown(prompt)
 
@@ -96,20 +145,27 @@ def _run_turn(prompt, mode, t, topic_name, selected_scope, user_api_key, ss_api_
                 state="complete",
             )
             cards = result.source_cards if mode != "completeness" else []
-            if mode != "completeness":
-                with st.expander("📚 引用来源与检索依据", expanded=False):
-                    _render_source_cards(cards, result.retrieval_queries, result.timings)
-            st.session_state.chat_history.append(
-                {
-                    "role": "assistant",
-                    "content": result.answer,
-                    "topic": topic_name,
-                    "sources": cards,
-                    "retrieval_queries": result.retrieval_queries,
-                    "timings": result.timings,
-                }
-            )
-            st.session_state.pending_note = {"content": result.answer, "question": prompt}
+            for card, source in zip(cards, result.cited_evidence):
+                card["text"] = source.text
+            warning = ""
+            if result.invalid_citations_removed:
+                warning = f"已移除 {len(result.invalid_citations_removed)} 个无效引用编号。请核对相关结论后再使用。"
+            elif not cards and mode != "completeness":
+                warning = "本轮没有可定位的原文引用，请勿直接作为论文证据。"
+            message = {
+                "role": "assistant",
+                "content": result.answer,
+                "question": prompt,
+                "topic": topic_name,
+                "scope": selected_scope,
+                "turn_id": turn_id,
+                "sources": cards,
+                "retrieval_queries": result.retrieval_queries,
+                "timings": result.timings,
+                "warning": warning,
+            }
+            st.session_state.chat_history.append(message)
+            _answer_actions(message)
         except Exception as e:
             status_box.update(label="研读失败", state="error")
             logger.exception("chat_failed topic=%s error=%s", topic_name, e)
@@ -120,6 +176,13 @@ def render_read_tab(user_api_key, ss_api_key):
     t = active_topic_data()
     topic_name = st.session_state.active_topic
 
+    launch = st.session_state.pop("launch_review", None)
+    review_plan = launch[1] if launch and launch[0] == topic_name else None
+    single = st.session_state.pop("launch_paper", None)
+    if single and single[0] == topic_name and single[1] in t["files"]:
+        st.session_state[f"read_scope_{topic_name}"] = single[1]
+    if review_plan:
+        st.session_state[f"read_scope_{topic_name}"] = SCOPE_ALL
     section_header("📖 研读空间")
 
     with st.container(border=True):
@@ -129,14 +192,15 @@ def render_read_tab(user_api_key, ss_api_key):
             selected_scope = st.selectbox(
                 "📚 阅读范围 (Scope)",
                 scope_options,
+                key=f"read_scope_{topic_name}",
                 index=0,
                 help="选择“全库”进行跨论文对比；选择“单篇”将只检索该论文内容，更省 Token 且更精准。",
             )
         with c_info:
             if selected_scope == SCOPE_ALL:
-                st.caption(f"🚀 当前模式：检索所有 {len(t['files'])} 篇论文")
+                st.caption(f"全库对比 · {len(t['files'])} 篇论文。切换阅读范围可查看各自的对话。")
             else:
-                st.caption("🎯 当前模式：**专注研读** (已屏蔽其他论文干扰)")
+                st.caption("单篇精读 · 只检索本篇并使用本篇的对话历史。")
 
     st.divider()
 
@@ -177,119 +241,7 @@ def render_read_tab(user_api_key, ss_api_key):
                     )
 
     if selected_scope == SCOPE_ALL and t["files"]:
-        with st.expander("📊 多文献结构化对比与综述生成 (Hybrid RAG 赋能)", expanded=False):
-            st.markdown(
-                "支持勾选多篇论文，系统将自动提取各项特征并渲染结构化矩阵，同时生成**带真实原文引证与段落脚标**的文献综述。"
-            )
-            matrix_papers = st.multiselect(
-                "📌 勾选需对比的文献（建议 2-5 篇，避免超量）",
-                t["files"],
-                default=t["files"][:3] if len(t["files"]) >= 2 else t["files"],
-            )
-
-            if st.button("🚀 抽取文献生成矩阵与综述", use_container_width=True) and matrix_papers:
-                with st.spinner(
-                    "🧠 正在提取文献片段，构建对比矩阵及追溯综述初稿（这可能需要一些时间，请耐心等待）..."
-                ):
-                    try:
-                        digests = get_paper_digests(
-                            matrix_papers,
-                            t["chunks"],
-                            user_api_key,
-                            ss_api_key,
-                            with_meta=True,
-                        )
-                        coverage = []
-                        for p in matrix_papers:
-                            info = digests[p]
-                            pages = info.get("pages") or []
-                            if pages:
-                                coverage.append(
-                                    f"{p}：{info.get('chunk_count', 0)} 段（P{pages[0]}–P{pages[-1]}）"
-                                )
-                                if info.get("chunk_count", 0) < 5:
-                                    st.warning(
-                                        f"《{p}》仅提取到 {info.get('chunk_count', 0)} 个片段"
-                                        f"（P{pages[0]}–P{pages[-1]}），矩阵可能不完整；"
-                                        "建议重新上传文本版 PDF 或先做 OCR。"
-                                    )
-                            else:
-                                coverage.append(f"{p}：0 段")
-                                st.warning(f"《{p}》没有可用片段，无法生成完整矩阵；请确认已入库。")
-                        st.caption("📎 本次抽取覆盖：" + "；".join(coverage))
-                        digest_text = format_digests(digests)
-
-                        cited_lines = []
-                        for p in matrix_papers:
-                            digest = digests[p].get("digest", "")
-                            cited = collect_cited_chunks(
-                                p,
-                                t["chunks"],
-                                digest,
-                                max_chunks=10 if len(matrix_papers) <= 3 else 6,
-                            )
-                            cited = expand_to_pages(
-                                cited,
-                                t["chunks"],
-                                max_pages=8,
-                                max_chars_per_page=3500,
-                                max_total_chars=18000,
-                            )
-                            if cited:
-                                cited_lines.append(f"【{p}】")
-                                for d in cited:
-                                    page = int(d.metadata.get("page", 0) or 0) + 1
-                                    text = d.page_content.replace("\n", " ").strip()
-                                    cited_lines.append(f"[P{page}] {text}")
-                            _, _, missing = cited_page_coverage(
-                                [c for c in t["chunks"] if c.metadata.get("source_paper") == p],
-                                digest,
-                            )
-                            if missing:
-                                st.warning(
-                                    f"《{p}》摘要引用了 P{'、P'.join(map(str, missing))}，"
-                                    "但原文索引中没有这些页，无法提供原文核对。"
-                                )
-                        cited_text = "\n".join(cited_lines)
-
-                        llm = get_deepseek_llm(user_api_key, temperature=0.1)
-                        matrix_prompt = (
-                            "你是一位资深的AI顶会审稿人与学术研究员。请仔细阅读以下每篇论文的结构化摘要"
-                            "（由全文代表性片段抽取，含页码证据），完成以下两项任务：\n\n"
-                            "### 任务一：结构化对比矩阵 (Markdown Table)\n"
-                            "请严格提取各论文的核心特征，输出一个对比表格，**表头必须且只能包含以下五列："
-                            "论文名称、创新点、基准数据集、SOTA 指标、局限性**。\n"
-                            "优先使用结构化摘要中的字段；若摘要明确写“论文未报告”，矩阵填“论文未报告”；"
-                            "只有摘要和引用页证据都缺失时才填“资料未覆盖”。\n\n"
-                            "### 任务二：带溯源的学术综述初稿\n"
-                            "基于上述摘要与关键证据，撰写一段连贯的学术综述（约400-500字），"
-                            "梳理这些文献的研究方法演进与优劣势。"
-                            "综述中的每一条结论，必须使用摘要中真实出现的页码进行引用溯源，"
-                            "格式例如：`（《某文献名》[P页码]）`。禁止编造未在资料中出现的指标或事实。\n\n"
-                            f"### 论文结构化摘要（仅以此为准）：\n{digest_text}\n\n"
-                            f"### 摘要引用页原文（用于核对页码与指标）：\n{cited_text or '（无）'}"
-                        )
-
-                        res_matrix = llm.invoke(matrix_prompt)
-                        st.markdown(res_matrix.content)
-                        new_note = {
-                            "id": str(uuid.uuid4())[:8],
-                            "content": res_matrix.content,
-                            "question": f"多文献结构化对比与综述生成：{', '.join(matrix_papers)}",
-                            "tags": ["结构化对比矩阵", "溯源文献综述", "混合检索"],
-                            "topic": topic_name,
-                            "ts": datetime.now().strftime("%Y-%m-%d %H:%M"),
-                        }
-                        st.session_state.notes.append(new_note)
-                        if save_note_to_cloud(new_note):
-                            st.success("✅ 矩阵与综述生成完毕！已自动保存至「📌 我的笔记」。")
-                        else:
-                            st.warning("⚠️ 内容已保存在当前页面，但云端同步失败，稍后将自动重试。")
-                    except Exception as e:
-                        logger.exception(
-                            "matrix_generation_failed topic=%s error=%s", topic_name, e
-                        )
-                        st.error(f"生成失败，请检查网络或日志：{e}")
+        render_review_panel(topic_name, t, user_api_key, review_plan)
         st.divider()
 
     b1, b2, _ = st.columns([1.2, 1.4, 3])
@@ -313,6 +265,7 @@ def render_read_tab(user_api_key, ss_api_key):
         pending_action = ("请对本篇论文做结构化深度解读。", "deep_dive")
 
     topic_history = filter_chat_history(st.session_state.chat_history, topic_name)
+    topic_history = [m for m in topic_history if m.get("scope", selected_scope) == selected_scope]
     if not topic_history:
         with st.chat_message("assistant"):
             st.markdown(
@@ -327,11 +280,8 @@ def render_read_tab(user_api_key, ss_api_key):
     for msg in topic_history:
         with st.chat_message(msg["role"]):
             st.markdown(msg["content"])
-            if msg.get("role") == "assistant" and msg.get("sources"):
-                with st.expander("📚 引用来源与检索依据", expanded=False):
-                    _render_source_cards(
-                        msg["sources"], msg.get("retrieval_queries"), msg.get("timings")
-                    )
+            if msg.get("role") == "assistant":
+                _answer_actions(msg)
 
     chat_prompt = st.chat_input("输入问题...")
     if chat_prompt:
@@ -341,32 +291,3 @@ def render_read_tab(user_api_key, ss_api_key):
     if pending_action:
         prompt, mode = pending_action
         _run_turn(prompt, mode, t, topic_name, selected_scope, user_api_key, ss_api_key)
-
-    if st.session_state.pending_note:
-        st.markdown("---")
-        c_note_1, c_note_2 = st.columns([5, 1])
-        with c_note_1:
-            note_tags = st.text_input(
-                "给刚才的回答加个标签？(可选)",
-                placeholder="例如: 核心算法, 实验结果",
-                key="quick_note_tag",
-            )
-        with c_note_2:
-            st.write("")
-            if st.button("📌 存笔记"):
-                tags = [t.strip() for t in note_tags.split(",")] if note_tags else []
-                new_note = {
-                    "id": str(uuid.uuid4())[:8],
-                    "content": st.session_state.pending_note["content"],
-                    "question": st.session_state.pending_note["question"],
-                    "tags": tags,
-                    "topic": st.session_state.active_topic,
-                    "ts": datetime.now().strftime("%Y-%m-%d %H:%M"),
-                }
-                st.session_state.notes.append(new_note)
-                st.session_state.pending_note = None
-                if save_note_to_cloud(new_note):
-                    st.toast("笔记已保存并同步到云端！", icon="🎉")
-                else:
-                    st.toast("笔记已保存到本页，云端同步失败，稍后自动重试", icon="⚠️")
-                st.rerun()

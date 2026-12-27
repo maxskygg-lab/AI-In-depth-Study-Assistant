@@ -4,10 +4,12 @@ import html
 
 import streamlit as st
 
+from services.config import PINECONE_API_KEY
 from services.log import get_logger
 from services.notes import (
     clear_notes_in_cloud,
     delete_notes_in_cloud,
+    notes_markdown,
     retry_unsynced_notes,
     sync_notes_from_cloud,
 )
@@ -20,11 +22,15 @@ def render_notes_tab():
     section_header("📌 我的笔记库")
     c_spacer, c_sync = st.columns([4, 1])
     with c_sync:
-        if st.button("🔄 同步云端笔记", help="重新从云端拉取并合并本工作区的笔记"):
+        if PINECONE_API_KEY and st.button(
+            "🔄 同步云端笔记", help="重新从云端拉取并合并本工作区的笔记"
+        ):
             try:
                 with st.spinner("同步中..."):
                     n_cloud = sync_notes_from_cloud()
                     retry_unsynced_notes()
+                if not st.session_state.get("notes_unsynced"):
+                    st.session_state.pop("project_notice", None)
                 st.toast(f"已同步 {n_cloud} 条云端笔记", icon="✅")
             except Exception as e:
                 logger.warning("notes_manual_sync_failed error=%s", e)
@@ -37,9 +43,7 @@ def render_notes_tab():
         )
 
     if not st.session_state.notes:
-        st.info(
-            "还没有笔记。在「📖 研读空间」提问后点「📌 存笔记」即可；笔记会同步到云端，刷新或换设备后自动恢复。"
-        )
+        st.info("还没有笔记。保存研究计划、记录筛选决定，或在研读空间点击「📌 存笔记」即可。")
     else:
         all_tags = sorted(set(tag for n in st.session_state.notes for tag in n["tags"]))
         all_topics = sorted(set(n["topic"] for n in st.session_state.notes))
@@ -63,7 +67,16 @@ def render_notes_tab():
                 if search_note.lower() in (n["content"] + n.get("question", "")).lower()
             ]
 
-        st.caption(f"共 {len(filtered)} 条")
+        count, export = st.columns([3, 2])
+        count.caption(f"共 {len(filtered)} 条")
+        if filtered:
+            export.download_button(
+                "导出筛选结果 · Markdown",
+                notes_markdown(reversed(filtered)),
+                "research-notes.md",
+                "text/markdown",
+                use_container_width=True,
+            )
         for note in reversed(filtered):
             with st.container(border=True):
                 h1, h2, h3 = st.columns([5, 2, 1])
@@ -81,7 +94,7 @@ def render_notes_tab():
                 with h3:
                     if st.button("🗑️", key=f"delnote_{note['id']}"):
                         # 先删云端，成功后再删本地；失败则保留，避免刷新后又“复活”
-                        if delete_notes_in_cloud([note["id"]]):
+                        if not PINECONE_API_KEY or delete_notes_in_cloud([note["id"]]):
                             st.session_state.notes = [
                                 n for n in st.session_state.notes if n["id"] != note["id"]
                             ]
@@ -93,9 +106,10 @@ def render_notes_tab():
                 st.markdown(note["content"])  # 完整内容，不截断
 
         st.markdown("---")
+        st.caption("清空会同时移除全部研究计划、筛选清单和研读笔记。")
         allow_clear = confirm_destructive("我确认清空所有主题的全部笔记", "confirm_notes_clear")
         if st.button("🗑️ 清空所有笔记", type="secondary", disabled=not allow_clear):
-            if not clear_notes_in_cloud():
+            if PINECONE_API_KEY and not clear_notes_in_cloud():
                 st.warning("云端清空失败，已停止本地清空以免数据不一致，请稍后重试。")
             else:
                 st.session_state.notes = []

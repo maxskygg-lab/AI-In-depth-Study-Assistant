@@ -2,6 +2,7 @@
 
 import hashlib
 import os
+import re
 import tempfile
 import time
 
@@ -12,7 +13,6 @@ from .config import PINECONE_API_KEY
 from .log import get_logger
 from .digests import delete_digest_for_paper
 from .manifests import delete_manifest_for_paper, save_manifest_to_cloud
-from .utils import get_pure_arxiv_id
 from .vectorstore import get_vectorstore, make_namespace
 
 logger = get_logger("pdf")
@@ -116,16 +116,19 @@ def manifest_key(topic_name, file_name):
 
 def download_arxiv_pdf_direct(arxiv_id):
     started = time.perf_counter()
-    clean_id = get_pure_arxiv_id(arxiv_id)
+    # 下载筛选时看到的具体版本，旧编号保留学科前缀。
+    clean_id = arxiv_id.split("/abs/")[-1].split("?")[0].split("#")[0]
+    if not re.fullmatch(r"(?:\d{4}\.\d{4,5}|[a-zA-Z.-]+/\d{7})(?:v\d+)?", clean_id):
+        raise ValueError("无法识别 arXiv 编号")
     pdf_url = f"https://arxiv.org/pdf/{clean_id}.pdf"
-    pdf_path = os.path.join(tempfile.gettempdir(), f"{clean_id}.pdf")
     r = requests.get(pdf_url, timeout=15)
     # arXiv 出错时会返回 HTML 错误页，不校验就会把错误页当成 PDF 存下来
     r.raise_for_status()
     content_type = (r.headers.get("Content-Type") or "").lower()
     if "pdf" not in content_type and "octet-stream" not in content_type:
         raise ValueError(f"arXiv 未返回 PDF 文件（Content-Type: {content_type or '未知'}）")
-    with open(pdf_path, "wb") as f:
+    with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as f:
+        pdf_path = f.name
         f.write(r.content)
     logger.debug(
         "pdf_downloaded arxiv_id=%s bytes=%d elapsed_ms=%.0f",
@@ -134,6 +137,14 @@ def download_arxiv_pdf_direct(arxiv_id):
         (time.perf_counter() - started) * 1000,
     )
     return pdf_path
+
+
+def add_arxiv_paper(entry, title, api_key, topic_name=None):
+    path = download_arxiv_pdf_direct(entry)
+    try:
+        return process_and_add_to_topic(path, title, api_key, topic_name=topic_name)
+    finally:
+        os.remove(path)
 
 
 def has_extractable_text(docs):
