@@ -6,6 +6,8 @@ import time
 
 import streamlit as st
 
+from .access import cloud_allowed
+
 from .config import PINECONE_API_KEY
 from .embeddings import get_embeddings_model
 from .log import get_logger
@@ -62,6 +64,8 @@ def _metadata_to_manifest(md):
 
 def save_manifest_to_cloud(topic_name, file_name, manifest):
     """写入单篇论文的页级清单；失败只记日志，不打断入库主流程。"""
+    if not cloud_allowed():
+        return False
     started = time.perf_counter()
     ns = ""
     try:
@@ -99,6 +103,8 @@ def save_manifest_to_cloud(topic_name, file_name, manifest):
 
 def delete_manifests_for_topic(topic_name):
     """删除某主题下全部论文的页级清单。成功返回 True，失败返回 False。"""
+    if not cloud_allowed():
+        return True
     started = time.perf_counter()
     try:
         ns = _manifests_namespace()
@@ -125,6 +131,8 @@ def delete_manifests_for_topic(topic_name):
 
 def delete_manifest_for_paper(topic_name, file_name):
     """删除单篇论文的云端页级清单（按确定性 ID 直接删除）。"""
+    if not cloud_allowed():
+        return True
     if not PINECONE_API_KEY:
         return True
     try:
@@ -143,6 +151,8 @@ def _vector_metadata(vector):
 
 def load_manifests_from_cloud():
     """启动时把云端页级清单合并进 session_state，返回加载数量。失败不阻塞启动。"""
+    if not cloud_allowed():
+        return 0
     started = time.perf_counter()
     try:
         ns = _manifests_namespace()

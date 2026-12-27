@@ -56,7 +56,7 @@ render_review_panel("t", {"files": papers, "chunks": chunks}, "stub")
     assert not app.exception and len(app.dataframe) == 2
     assert len(app.get("download_button")) == 2
     app.multiselect[1].select("E3").run()
-    app.button[1].click().run()
+    next(b for b in app.button if b.label == "根据保留的证据生成综述并存笔记").click().run()
     assert not app.exception
     note = app.session_state["notes"][0]["content"]
     assert "均采用访谈。" in note and "[E3]" not in note

@@ -5,6 +5,8 @@ import json
 
 import streamlit as st
 
+from .access import cloud_allowed
+
 from .config import PINECONE_API_KEY
 from .embeddings import get_embeddings_model
 from .log import get_logger
@@ -64,7 +66,7 @@ def _registry(idx, namespace):
 
 def load_topics_from_cloud():
     """从云端恢复主题名称和上次选中的主题；失败不阻塞启动。"""
-    if not PINECONE_API_KEY:
+    if not PINECONE_API_KEY or not cloud_allowed():
         _set_sync("load", False, error="未配置 PINECONE_API_KEY")
         return 0
     try:
@@ -103,7 +105,7 @@ def _existing_names(idx, namespace):
 
 def save_topics_to_cloud(removed=None):
     """把当前主题列表和选中主题写入云端；与云端已有列表合并，避免旧会话覆盖新主题。"""
-    if not PINECONE_API_KEY:
+    if not PINECONE_API_KEY or not cloud_allowed():
         _set_sync("save", False, error="未配置 PINECONE_API_KEY")
         return False
     try:
@@ -169,7 +171,7 @@ def _sample_namespace_ids(idx, namespace, limit=3):
 
 def discover_topics_from_cloud():
     """扫描各 namespace 的 topic 元数据，找回未出现在注册表中的主题。"""
-    if not PINECONE_API_KEY:
+    if not PINECONE_API_KEY or not cloud_allowed():
         _set_sync("discover", False, error="未配置 PINECONE_API_KEY")
         return []
     try:

@@ -5,7 +5,8 @@ import tempfile
 
 import streamlit as st
 
-from services.config import PINECONE_API_KEY
+from services.access import cloud_allowed, legacy_owner
+from services.config import get_secret, PINECONE_API_KEY
 from services.context import drop_topic_chat_history
 from services.digests import delete_digests_for_topic
 from services.log import get_logger
@@ -19,15 +20,15 @@ from services.vectorstore import (
     migrate_legacy_namespaces,
     rebuild_topic_index,
     restore_topic_from_pinecone,
-    workspace_is_shared,
 )
 from ui.layout import confirm_destructive
+from ui.workspace import READ, navigate
 
 logger = get_logger("ui.sidebar")
 
 
 def _persist_topics(removed=None):
-    if PINECONE_API_KEY:
+    if PINECONE_API_KEY and cloud_allowed():
         save_topics_to_cloud(removed=removed)
 
 
@@ -41,6 +42,7 @@ def _clear_local_topic_caches(topic_name):
 
 
 def render_sidebar(user_api_key, ss_api_key):
+    cloud = bool(PINECONE_API_KEY) and cloud_allowed()
     with st.sidebar:
         st.markdown(
             """
@@ -54,13 +56,16 @@ def render_sidebar(user_api_key, ss_api_key):
             """,
             unsafe_allow_html=True,
         )
-        if not PINECONE_API_KEY:
-            st.info("当前为会话模式。计划和筛选可用，PDF 入库与跨设备同步需要 Pinecone。")
-        if PINECONE_API_KEY and workspace_is_shared():
-            st.warning(
-                "⚠️ 未启用登录鉴权：所有访问者共用同一个工作区，主题和笔记互相可见。"
-                "本地使用可忽略；公开部署时请在 Streamlit Community Cloud 的应用设置中开启 "
-                "Authentication（登录后按邮箱自动隔离数据）。"
+        if get_secret("auth", {}) and hasattr(st, "login"):
+            if getattr(st.user, "is_logged_in", False):
+                st.button("退出登录", on_click=st.logout)
+            elif st.button("登录个人工作区", help="登录会开启新会话，请先导出当前资料。"):
+                st.login()
+        if cloud:
+            st.caption("个人工作区 · 论文文本和笔记可同步，PDF 原件仅在本会话保留。")
+        else:
+            st.info(
+                "临时工作区 · 可上传 PDF、对比和保存笔记。刷新或登录前请先导出，资料不会同步到云端。"
             )
         if not ss_api_key:
             st.caption("⚠️ 未配置 SS_API_KEY，引用数与关联图谱可能受限流影响")
@@ -100,7 +105,7 @@ def render_sidebar(user_api_key, ss_api_key):
                     _persist_topics()
                     st.rerun()
 
-        if PINECONE_API_KEY and len(st.session_state.topics) > 1:
+        if len(st.session_state.topics) > 1:
             allow_delete = confirm_destructive(
                 "我确认删除主题与论文，保留计划、清单和笔记", "confirm_topic_delete"
             )
@@ -121,13 +126,13 @@ def render_sidebar(user_api_key, ss_api_key):
                     st.rerun()
 
         sync = st.session_state.get("topics_sync")
-        if sync and PINECONE_API_KEY:
+        if sync and cloud:
             if sync.get("ok"):
                 st.caption(f"☁️ 主题同步：{sync.get('action')} {sync.get('count', 0)} 个")
             else:
                 st.caption(f"⚠️ 主题同步失败：{sync.get('error') or '未知错误'}")
 
-        if PINECONE_API_KEY and st.button(
+        if cloud and st.button(
             "🔎 从云端发现已有主题",
             help="扫描已入库论文的 topic 元数据，找回未出现在主题列表中的主题",
         ):
@@ -142,17 +147,17 @@ def render_sidebar(user_api_key, ss_api_key):
         ts = active_topic_data()
         # 启动时从云端自动恢复一次本主题的已入库论文（重开页面可继续研读）
         _rk = f"_restored_{st.session_state.active_topic}"
-        if PINECONE_API_KEY and not ts["files"] and not st.session_state.get(_rk):
+        if cloud and not ts["files"] and not st.session_state.get(_rk):
             st.session_state[_rk] = True
             with st.spinner("正在从云端恢复已入库论文..."):
                 restore_topic_from_pinecone(st.session_state.active_topic)
                 ts = active_topic_data()
-        if PINECONE_API_KEY and not ts["files"]:
+        if cloud and not ts["files"]:
             if st.button("🔄 从云端恢复本主题", help="重开页面后拉取已入库论文"):
                 with st.spinner("恢复中..."):
                     restore_topic_from_pinecone(st.session_state.active_topic, verbose=True)
                 st.rerun()
-            if st.button(
+            if legacy_owner() and st.button(
                 "🛠 迁移旧数据到当前主题",
                 help="把散落在旧 namespace 的论文去重后搬入本主题（一次性维护）",
             ):
@@ -168,7 +173,15 @@ def render_sidebar(user_api_key, ss_api_key):
             for f in list(ts["files"]):
                 c1, c2 = st.columns([4, 1])
                 with c1:
-                    st.text(f"📄 {f[:16]}..." if len(f) > 18 else f"📄 {f}")
+                    st.button(
+                        f"📄 {f[:16]}…" if len(f) > 18 else f"📄 {f}",
+                        help="打开精读 · " + f,
+                        key=f"open_{f}",
+                        on_click=navigate,
+                        args=(READ,),
+                        kwargs={"paper": f},
+                        use_container_width=True,
+                    )
                 with c2:
                     if st.button("🗑️", key=f"del_{f}"):
                         # 先删云端切片，成功后再移除本地数据，避免刷新后论文又出现
@@ -179,7 +192,7 @@ def render_sidebar(user_api_key, ss_api_key):
                         st.rerun()
             allow_clear = confirm_destructive("我确认清空当前主题的全部论文", "confirm_topic_clear")
             if st.button("🗑️ 清空主题", type="primary", disabled=not allow_clear):
-                if ts["db"]:
+                if cloud and ts["db"]:
                     try:
                         safe_namespace = make_namespace(st.session_state.active_topic)
                         ts["db"].delete(delete_all=True, namespace=safe_namespace)
@@ -199,19 +212,22 @@ def render_sidebar(user_api_key, ss_api_key):
                 delete_digests_for_topic(cleared_topic)
                 st.rerun()
 
-        if not PINECONE_API_KEY:
-            return user_api_key, ss_api_key
         st.markdown("---")
         st.subheader("📥 上传 PDF")
-        uploaded_file = st.file_uploader("拖入 PDF", type="pdf")
+        uploaded_file = st.file_uploader(
+            "拖入 PDF", type="pdf", key=f"upload_{st.session_state.active_topic}"
+        )
         if uploaded_file and st.button("确认加载"):
             with st.spinner("解析中..."):
                 with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as tmp:
                     tmp.write(uploaded_file.getvalue())
                     path = tmp.name
-                if process_and_add_to_topic(path, uploaded_file.name, user_api_key):
-                    _persist_topics()
-                os.remove(path)
-                st.rerun()
+                try:
+                    if process_and_add_to_topic(path, uploaded_file.name, user_api_key):
+                        _persist_topics()
+                        navigate(READ, paper=st.session_state.pop("latest_import")[1])
+                        st.rerun()
+                finally:
+                    os.remove(path)
 
         return user_api_key, ss_api_key

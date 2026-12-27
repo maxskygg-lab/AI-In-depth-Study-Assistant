@@ -11,6 +11,8 @@ import time
 
 import streamlit as st
 
+from .access import cloud_allowed
+
 from .config import PINECONE_API_KEY
 from .embeddings import get_embeddings_model
 from .log import get_logger
@@ -65,6 +67,8 @@ def _metadata_to_digest(md):
 
 def save_digest_to_cloud(topic_name, paper, result):
     """写入单篇论文摘要；失败只记日志，不打断问答。"""
+    if not cloud_allowed():
+        return False
     started = time.perf_counter()
     ns = ""
     try:
@@ -103,6 +107,8 @@ def load_digests_from_cloud():
 
     返回加载数量；失败不阻塞启动。不同主题下的同名论文分别缓存，互不覆盖。
     """
+    if not cloud_allowed():
+        return 0
     started = time.perf_counter()
     try:
         ns = _digests_namespace()
@@ -140,6 +146,8 @@ def load_digests_from_cloud():
 
 def delete_digest_for_paper(topic_name, paper):
     """删除单篇论文的云端摘要（按确定性 ID 直接删除，无需全表扫描）。"""
+    if not cloud_allowed():
+        return True
     if not PINECONE_API_KEY:
         return True
     try:
@@ -153,6 +161,8 @@ def delete_digest_for_paper(topic_name, paper):
 
 def delete_digests_for_topic(topic_name):
     """删除某主题下全部论文摘要（删除主题时同步清理）。"""
+    if not cloud_allowed():
+        return True
     try:
         ns = _digests_namespace()
         idx = _pinecone_index()

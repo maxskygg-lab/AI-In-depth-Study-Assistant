@@ -6,9 +6,8 @@ import uuid
 import streamlit as st
 
 from services import project
-from services.config import PINECONE_API_KEY
 from services.bibliography import bibtex, ris
-from services.llm import get_deepseek_llm
+from services.llm import get_deepseek_llm, model_error
 from services.log import get_logger
 from services.pdf import add_arxiv_paper
 from services.topics import save_topics_to_cloud
@@ -65,7 +64,9 @@ def _planner(topic, api_key, current):
                         )
                     except Exception as exc:
                         logger.warning("plan_generation_failed error=%s", type(exc).__name__)
-                        st.error("未取得三份完整方案。可以重试，或先手动填写计划。")
+                        st.error(
+                            model_error(exc, "未取得三份完整方案。可以重试，或先手动填写计划。")
+                        )
     if current and st.button("编辑现有计划", key="edit_" + current["id"]):
         _draft(topic, [current["project"]["plan"]])
     draft = st.session_state.get("plan_drafts", {}).get(topic)
@@ -156,7 +157,7 @@ def _current(note, files, screens):
                 args=(READ, None, plan),
                 use_container_width=True,
             )
-        elif screens and PINECONE_API_KEY:
+        elif screens:
             st.caption("可在下方清单选择待精读的论文下载入库，也可以从侧栏上传 PDF。")
 
 
@@ -203,9 +204,7 @@ def _screening(topic, screens, api_key, files):
                     kwargs={"paper": record["title"]},
                     use_container_width=True,
                 )
-            elif PINECONE_API_KEY and b.button(
-                "下载入库", key=f"download_{note['id']}", use_container_width=True
-            ):
+            elif b.button("下载入库", key=f"download_{note['id']}", use_container_width=True):
                 with st.spinner("正在下载并解析 PDF…"):
                     try:
                         if add_arxiv_paper(record["url"], record["title"], api_key):

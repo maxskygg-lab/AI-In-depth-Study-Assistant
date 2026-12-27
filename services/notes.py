@@ -6,6 +6,8 @@ import time
 
 import streamlit as st
 
+from .access import cloud_allowed
+
 from .embeddings import get_embeddings_model
 from .log import get_logger
 from .vectorstore import (
@@ -111,6 +113,8 @@ def _metadata_to_note(md):
 
 def save_note_to_cloud(note):
     """把单条笔记写入云端。失败不抛异常，登记到待重试队列，保证内容不丢。"""
+    if not cloud_allowed():
+        return False
     nid = str(note.get("id") or "")
     text = f"{note.get('question') or ''}\n{note.get('content') or ''}".strip() or "空笔记"
     started = time.perf_counter()
@@ -158,6 +162,8 @@ def save_note_to_cloud(note):
 
 def delete_notes_in_cloud(note_ids):
     """按 id 删除云端笔记；失败仅记录，不打断界面操作。"""
+    if not cloud_allowed():
+        return True
     ids = [str(i) for i in note_ids if i]
     if not ids:
         return True
@@ -184,6 +190,8 @@ def delete_notes_in_cloud(note_ids):
 
 def clear_notes_in_cloud():
     """清空云端笔记 namespace（先列出 id 再批量删除）。"""
+    if not cloud_allowed():
+        return True
     ns = _notes_namespace()
     started = time.perf_counter()
     try:
@@ -209,6 +217,8 @@ def clear_notes_in_cloud():
 
 def load_notes_from_cloud():
     """读取云端全部笔记，返回按时间升序的列表。"""
+    if not cloud_allowed():
+        return []
     ns = _notes_namespace()
     started = time.perf_counter()
     idx = _pinecone_index()

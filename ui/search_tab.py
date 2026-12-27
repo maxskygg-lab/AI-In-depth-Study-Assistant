@@ -24,7 +24,6 @@ from services.embeddings import get_embeddings_model
 from services.llm import get_one_line_contribution, get_paper_score
 from services.log import get_logger
 from services.pdf import add_arxiv_paper, download_arxiv_pdf_direct
-from services.config import PINECONE_API_KEY
 from services.topics import save_topics_to_cloud
 from services.semantic_scholar import (
     fetch_graph_data,
@@ -271,7 +270,6 @@ def render_search_tab(user_api_key, ss_api_key):
                             type="primary",
                             use_container_width=True,
                             key="ginfo_dl",
-                            disabled=not PINECONE_API_KEY,
                         ):
                             with st.spinner("下载中..."):
                                 try:
@@ -573,7 +571,7 @@ def render_search_tab(user_api_key, ss_api_key):
                 with b1:
                     st.markdown(f"[🔗 ArXiv]({res.entry_id})")
                 with b2:
-                    if st.button("⬇️ 下载入库", key=f"dl_{i}", disabled=not PINECONE_API_KEY):
+                    if st.button("⬇️ 下载入库", key=f"dl_{i}"):
                         with st.spinner("下载解析..."):
                             try:
                                 if add_arxiv_paper(res.entry_id, res.title, user_api_key):

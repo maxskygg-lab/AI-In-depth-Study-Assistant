@@ -631,19 +631,28 @@ button:disabled, button[disabled] {
 /* =========================================================
    7. 工作区导航
    ========================================================= */
+.st-key-workspace_page, .st-key-workspace_page [data-testid="stRadio"] { width:100% !important; }
+[aria-label="工作区导航"] > div:has(> [data-testid="stRadioOption"]) {display:contents;}
+[aria-label="工作区导航"] [data-testid="stRadioOption"] > span:has(input) {
+    position:absolute; opacity:0; width:1px; height:1px;
+}
+[data-testid="stLayoutWrapper"] > [data-testid="stVerticalBlock"]:has(> [data-testid="stElementContainer"] h4) {
+    background:var(--surface);border-radius:var(--r-lg);box-shadow:var(--sh-1);
+}
 [data-testid="stRadio"] [role="radiogroup"][aria-label="工作区导航"] {
+  width:100% !important;
   display:grid; grid-template-columns: repeat(5, minmax(0,1fr));
   gap:.35rem; padding:5px;
   background:var(--surface); border-radius:var(--r-md); box-shadow:var(--sh-1);
 }
-[aria-label="工作区导航"] label[data-baseweb="radio"] {
+[aria-label="工作区导航"] label:is([data-baseweb="radio"],[data-testid="stRadioOption"]) {
   align-items:center; justify-content:center; margin:0; border-radius:var(--r-sm);
   padding:.52rem .2rem; transition:background-color .15s;
 }
-[aria-label="工作区导航"] label[data-baseweb="radio"] > div:first-child {
+[aria-label="工作区导航"] label:is([data-baseweb="radio"],[data-testid="stRadioOption"]) > div:first-child {
   position:absolute; opacity:0; width:1px; height:1px;
 }
-[aria-label="工作区导航"] label[data-baseweb="radio"] p {
+[aria-label="工作区导航"] label:is([data-baseweb="radio"],[data-testid="stRadioOption"]) p {
   color:var(--ink-600); font-weight:600; font-size:.93rem; margin:0;
 }
 [aria-label="工作区导航"] label:hover { background:var(--surface-2); }
@@ -661,7 +670,7 @@ button:disabled, button[disabled] {
 }
 @media (max-width:640px) {
   [data-testid="stRadio"] [role="radiogroup"][aria-label="工作区导航"] {grid-template-columns:1fr 1fr;}
-  [aria-label="工作区导航"] label:last-child {grid-column:1/-1;}
+  [aria-label="工作区导航"] > label:last-child, [aria-label="工作区导航"] > div:last-child > label {grid-column:1/-1;}
   .wb-masthead__body {padding:1.2rem; gap:.4rem;}
 }
 
@@ -1221,6 +1230,19 @@ details[data-testid="stExpander"] > div { padding: .95rem 1.2rem 1.1rem; }
     scroll-behavior: auto !important;
   }
 }
+.reading-text {
+  padding: 14px 12px;
+  font: 16px/1.95 Georgia, "Songti SC", SimSun, serif;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color:var(--ink-800);
+}
+.reading-text mark {
+  background:#ffeb9d;
+  color:#372d10;
+  border-radius:2px;
+}
+iframe[title$="paper_page"] {border-radius:10px;border:1px solid var(--line-300);}
 </style>
 """
 
@@ -1256,9 +1278,4 @@ def section_header(title, badge=None):
 
 
 def confirm_destructive(label, key):
-    """共用工作区下的破坏性操作需要先勾选确认；独立工作区直接放行。"""
-    from services.vectorstore import workspace_is_shared
-
-    if not workspace_is_shared():
-        return True
-    return st.checkbox(label, key=key, help="当前所有访问者共用同一个工作区，此操作会影响所有人")
+    return st.checkbox(label, key=key)

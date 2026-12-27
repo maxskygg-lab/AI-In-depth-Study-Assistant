@@ -3,11 +3,22 @@
 import requests
 import streamlit as st
 
+from .config import get_secret
 from .log import get_logger
 from .semantic_scholar import _ss_headers
 from .utils import get_pure_arxiv_id
 
 logger = get_logger("llm")
+
+
+def model_error(exc, fallback):
+    code = getattr(exc, "status_code", None)
+    return {
+        401: "DeepSeek 认证失败（401）。请在运行环境的 Secrets 中更新 DEEPSEEK_API_KEY，勿在对话框粘贴密钥。",
+        402: "DeepSeek 账户余额不足，请检查服务账户。",
+        404: "DeepSeek 模型不可用，请检查 DEEPSEEK_MODEL 配置。",
+        429: "DeepSeek 请求过于频繁，请稍后再试。",
+    }.get(code, fallback)
 
 
 def get_deepseek_llm(api_key, temperature=0.1):
@@ -17,7 +28,8 @@ def get_deepseek_llm(api_key, temperature=0.1):
         st.error("请先配置 DEEPSEEK_API_KEY")
         st.stop()
     return ChatOpenAI(
-        model="deepseek-chat",
+        model=get_secret("DEEPSEEK_MODEL", "deepseek-flash"),
+        extra_body={"thinking": {"type": "disabled"}},
         openai_api_key=api_key,
         openai_api_base="https://api.deepseek.com",
         temperature=temperature,
@@ -41,7 +53,7 @@ def get_one_line_contribution(abstract, title, api_key):
         )
         result = res.content.strip()
     except Exception as e:
-        logger.warning("contribution_failed title=%s error=%s", title[:60], e)
+        logger.warning("contribution_failed title=%s error=%s", title[:60], type(e).__name__)
         result = "（生成失败）"
     st.session_state.contributions_cache[key] = result
     return result
@@ -64,7 +76,9 @@ def get_paper_score(arxiv_id, title, abstract, api_key, ss_key):
                 pub_year = data.get("year", "未知年份")
                 ss_info = f"\n\n【Semantic Scholar 真实辅助数据】\n- 发表年份: {pub_year}\n- 极具影响力引用数: {inf_cites}\n- 官方TLDR摘要: {tldr}"
         except Exception as e:
-            logger.debug("score_metadata_unavailable arxiv_id=%s error=%s", arxiv_id, e)
+            logger.debug(
+                "score_metadata_unavailable arxiv_id=%s error=%s", arxiv_id, type(e).__name__
+            )
 
         # 锁定 temperature 为 0.0，杜绝大模型随机性，严格执行量表
         llm = get_deepseek_llm(api_key, temperature=0.0)
@@ -91,6 +105,6 @@ def get_paper_score(arxiv_id, title, abstract, api_key, ss_key):
         res = llm.invoke(prompt)
         result = res.content.strip()
     except Exception as e:
-        logger.warning("paper_score_failed arxiv_id=%s error=%s", arxiv_id, e)
+        logger.warning("paper_score_failed arxiv_id=%s error=%s", arxiv_id, type(e).__name__)
         result = "（打分失败）"
     return result

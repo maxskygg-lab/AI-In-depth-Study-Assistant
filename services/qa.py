@@ -97,6 +97,16 @@ def _cards(items):
 
 
 def _default_retrieve(query, target_chunks, db, search_kwargs, cache_key, cross_paper=False):
+    if db is None:
+        # 临时工作区不构建云端索引。按论文分配检索预算，保留少量代表片段。
+        from .review import select_evidence
+
+        groups = {}
+        for doc in target_chunks:
+            groups.setdefault(doc.metadata.get("source_paper"), []).append(doc)
+        k = int(search_kwargs.get("k") or 15)
+        ranked = {name: select_evidence(docs, [], query, limit=k) for name, docs in groups.items()}
+        return _round_robin_by_paper(ranked, list(ranked), limit=k)
     from .retrieval import hybrid_retrieve
 
     return hybrid_retrieve(

@@ -5,9 +5,10 @@ import uuid
 import streamlit as st
 
 from services import argument, project
-from services.llm import get_deepseek_llm
+from services.llm import get_deepseek_llm, model_error
 from services.log import get_logger
 from ui.layout import section_header
+from ui.reader import open_source
 from ui.workspace import HOME, READ, SEARCH, navigate, save_project_note
 
 logger = get_logger("ui.argument")
@@ -63,7 +64,7 @@ def _check_abstracts(idea, state, key, records, api_key):
                 state.update(matched=version, matches=matches)
             except Exception as exc:
                 logger.warning("abstract_comparison_failed error=%s", type(exc).__name__)
-                st.error("本次对照失败，请检查模型配置后重试。")
+                st.error(model_error(exc, "本次对照失败，请检查模型配置后重试。"))
     if state.get("matched") != version:
         return []
     matches = state["matches"]
@@ -135,7 +136,7 @@ def _mentor(idea, state, key, api_key, constraints):
                 state.update(feedback=feedback, answered=answer)
             except Exception as exc:
                 logger.warning("argument_critique_failed error=%s", type(exc).__name__)
-                st.error("未取得完整反馈，请检查模型配置或重新提交。")
+                st.error(model_error(exc, "未取得完整反馈，请检查模型配置或重新提交。"))
     if answer and state.get("answered") == answer:
         feedback = state["feedback"]
         st.write("**还缺什么**　" + feedback["weakness"])
@@ -171,6 +172,13 @@ def _render_idea(topic, result, screens, api_key):
         for src in idea["sources"]:
             st.caption(f"[{src['id']}] {src['paper']} · P{src['page']} · {src['field']}")
             st.text(src["quote"])
+            st.button(
+                f"核对原文 [{src['id']}] · P{src['page']}",
+                key=f"jump_{key}_{src['id']}",
+                on_click=open_source,
+                args=(topic, src["paper"], src["page"], src["quote"], src["id"]),
+                kwargs={"back": True},
+            )
         st.markdown("#### 待验证的贡献")
         st.write(idea["contribution"])
         st.write("**最小验证方案**　" + idea["design"])
@@ -294,7 +302,9 @@ def render_argument_tab(api_key):
                 )
             except Exception as exc:
                 logger.warning("argument_generation_failed error=%s", type(exc).__name__)
-                st.error("未取得完整分析。之前的结果已保留，请检查模型配置后重试。")
+                st.error(
+                    model_error(exc, "未取得完整分析。之前的结果已保留，请检查模型配置后重试。")
+                )
     result = cached.get("result")
     if result and result["version"] == version:
         _render_idea(topic, result, screens, api_key)

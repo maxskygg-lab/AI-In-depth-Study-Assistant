@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>论文原页</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#e9eef5;font:13px system-ui,"Microsoft YaHei",sans-serif;color:#36455d}
+header{height:44px;padding:6px 10px;background:#f7f9fc;display:flex;align-items:center;gap:6px;border-bottom:1px solid #d6dfeb}
+button{font:inherit;color:#233963;background:white;border:1px solid #ccd7e7;border-radius:7px;min-width:30px;height:30px;cursor:pointer}
+button:hover,button:focus-visible{border-color:#3355d1;color:#2443bb}
+#send{margin-left:auto;padding:0 12px;background:#2446b6;color:white;border:none}
+#send:disabled{background:#e2e9f5;color:#586f90;cursor:default}
+#viewport{height:560px;overflow:auto;overscroll-behavior:contain;padding:10px;position:relative}
+#page{position:relative;background:white;margin:auto;box-shadow:0 2px 6px #36455d23}
+img{display:block;width:100%;user-select:none;pointer-events:none}
+span,mark{position:absolute;display:block}
+mark{background:#ffd34daa;mix-blend-mode:multiply;border-radius:2px;pointer-events:none}
+span{white-space:pre;transform-origin:0 0;color:transparent;cursor:text;line-height:1;font-family:serif}
+span::selection{background:#387bfa55;color:transparent}
+#message{padding:7px 12px;font-size:12px;background:#f7f9fc;line-height:18px}
+</style>
+<header>
+<button aria-label="缩小" id="minus">−</button>
+<button aria-label="适合宽度" id="reset">100%</button>
+<button aria-label="放大" id="plus">＋</button>
+<button id="send" disabled>摘取选中文字</button>
+</header>
+<main id="viewport" tabindex="0" aria-label="可滚动的 PDF 页面">
+<div id="page"><img alt="当前 PDF 页面" draggable="false"><div id="overlay"></div></div>
+</main>
+<div role="status" id="message"></div>
+<script>
+const $=id=>document.getElementById(id);
+const page=$('page'), view=$('viewport'), image=document.querySelector('img'), overlay=$('overlay');
+const notify=(type,data={})=>parent.postMessage({isStreamlitMessage:true,type:"streamlit:"+type,...data},"*");
+let zoom=1,current=null,selection="",hint="";
+function zoomTo(ratio){
+  zoom=Math.min(3,Math.max(1,ratio));
+  page.style.width=zoom*100+"%";
+  $('reset').textContent=Math.round(zoom*100)+"%";
+}
+$('minus').onclick=()=>zoomTo(zoom-.25);
+$('plus').onclick=()=>zoomTo(zoom+.25);
+$('reset').onclick=()=>zoomTo(1);
+function position(el,x,y,w,h){
+  Object.assign(el.style,{left:x*100+"%",top:y*100+"%",width:w*100+"%",height:h*100+"%"});
+  overlay.append(el);
+}
+function fit(){
+  const ctx=document.createElement("canvas").getContext("2d");
+  for(const el of overlay.querySelectorAll("span")){
+    const size=Math.max(1,+el.dataset.h*page.clientHeight);
+    ctx.font=size+"px serif";
+    el.style.fontSize=size+"px";
+    el.style.transform="scaleX("+(+el.dataset.w*page.clientWidth/Math.max(.01,ctx.measureText(el.textContent).width))+")";
+  }
+}
+new ResizeObserver(fit).observe(page);
+document.addEventListener("selectionchange",()=>{
+  const sel=getSelection();
+  selection=sel && overlay.contains(sel.anchorNode) && overlay.contains(sel.focusNode)?sel.toString().trim():"";
+  $('send').disabled=!selection || selection.length>1600;
+  $('message').textContent=selection.length>1600?"请选择 1600 个字符以内的内容":hint;
+});
+$('send').onpointerdown=e=>e.preventDefault();
+$('send').onclick=()=>{
+  if(!selection||selection.length>1600)return;
+  notify("setComponentValue",{dataType:"json",value:{token:current,text:selection}});
+  $('message').textContent="选段已送往解读区，请先核对文字";
+};
+window.addEventListener("message",event=>{
+  if(event.source!==parent || event.data.type!=="streamlit:render")return;
+  const {token,image:src,marks,lines}=event.data.args;
+  if(token===current)return;
+  current=token;
+  selection=""; $('send').disabled=true;
+  hint=lines.length?"在原页上划选文字，再点「摘取选中文字」。点击百分比按钮可恢复原宽。":"此页请切换到文字模式后选取内容。";
+  $('message').textContent=hint;
+  overlay.replaceChildren();
+  for(const box of marks)position(document.createElement("mark"),...box);
+  for(const [line,x,y,w,h] of lines){
+    const el=document.createElement("span");
+    el.textContent=line;
+    el.dataset.w=w;el.dataset.h=h;
+    position(el,x,y,w,h);
+    el.style.width="auto";
+  }
+  image.onload=()=>{
+    fit();
+    view.scrollTop=marks.length?Math.max(0,marks[0][1]*page.clientHeight-96):0;
+    view.scrollLeft=marks.length?Math.max(0,marks[0][0]*page.clientWidth-40):0;
+    notify("setFrameHeight",{height:document.body.scrollHeight});
+  };
+  image.src="data:image/png;base64,"+src;
+});
+notify("componentReady",{apiVersion:1});
+notify("setFrameHeight",{height:document.body.scrollHeight});
+</script>
+</html>

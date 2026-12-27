@@ -1,5 +1,6 @@
 import streamlit as st
 
+from services.access import bind_workspace, cloud_allowed
 from services.config import PINECONE_API_KEY, SS_API_KEY, USER_API_KEY
 from services.digests import load_digests_from_cloud
 from services.log import get_logger, setup_logging
@@ -17,6 +18,8 @@ from ui.sidebar import render_sidebar
 setup_logging()
 logger = get_logger("app")
 setup_page()
+bind_workspace()
+use_cloud = bool(PINECONE_API_KEY) and cloud_allowed()
 
 # ================= 2. 状态初始化 =================
 defaults = {
@@ -46,22 +49,22 @@ for k, v in defaults.items():
         st.session_state[k] = v
 
 # --- 启动时恢复云端主题列表（每个会话一次；失败不阻塞应用启动） ---
-if not st.session_state.get("topics_loaded"):
+if use_cloud and not st.session_state.get("topics_loaded"):
     load_topics_from_cloud()
     st.session_state["topics_loaded"] = True
 
 # --- 启动时恢复页级清单（每个会话一次；失败不阻塞应用启动） ---
-if PINECONE_API_KEY and not st.session_state.get("manifests_loaded"):
+if use_cloud and not st.session_state.get("manifests_loaded"):
     load_manifests_from_cloud()
     st.session_state["manifests_loaded"] = True
 
 # --- 启动时取回云端论文摘要（每个会话一次；命中签名即复用，首问不再重新生成） ---
-if PINECONE_API_KEY and not st.session_state.get("digests_loaded"):
+if use_cloud and not st.session_state.get("digests_loaded"):
     load_digests_from_cloud()
     st.session_state["digests_loaded"] = True
 
 # --- 启动时同步云端笔记（每个会话一次；失败不阻塞应用启动） ---
-if PINECONE_API_KEY and not st.session_state.get("notes_synced"):
+if use_cloud and not st.session_state.get("notes_synced"):
     try:
         with st.spinner("正在同步云端笔记..."):
             sync_notes_from_cloud()

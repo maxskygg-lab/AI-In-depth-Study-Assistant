@@ -1,6 +1,6 @@
 import types
 
-from services import vectorstore
+from services import access, vectorstore
 
 
 def test_namespace_stable_and_topic_scoped(fake_state):
@@ -11,35 +11,45 @@ def test_namespace_stable_and_topic_scoped(fake_state):
     assert ns_a1 == ns_a2
     assert ns_a1 != ns_b
     assert len(ns_a1) == 40
-    assert fake_state["wm_workspace_id"] == "default"
+    assert fake_state["wm_workspace_id"] != "default"
 
 
-def test_workspace_is_shared_without_secret_or_login(fake_state):
-    assert vectorstore.workspace_is_shared() is True
-    assert fake_state["wm_workspace_source"] == "fallback"
+def test_guest_workspace_is_temporary_and_never_shared(fake_state, monkeypatch):
+    monkeypatch.setattr(vectorstore.st, "user", None)
+    monkeypatch.setattr(vectorstore.st, "experimental_user", None, raising=False)
+    first = vectorstore.make_namespace("t")
+    assert not access.cloud_allowed()
+    fake_state.clear()
+    assert first != vectorstore.make_namespace("t")
 
 
 def test_workspace_secret_does_not_override_login_email_isolation(fake_state, monkeypatch):
     fake_state_secret = {"WORKSPACE_ID": "shared-workspace"}
     monkeypatch.setattr(vectorstore.st, "secrets", fake_state_secret)
     monkeypatch.setattr(
-        vectorstore.st, "user", types.SimpleNamespace(email="alice@example.com"), raising=False
+        vectorstore.st,
+        "user",
+        types.SimpleNamespace(is_logged_in=True, email_verified=True, email="alice@example.com"),
+        raising=False,
     )
     monkeypatch.setattr(vectorstore.st, "experimental_user", None, raising=False)
 
     wid_alice = vectorstore.get_workspace_id()
     ns_alice = vectorstore.make_namespace("t")
-    assert vectorstore.workspace_is_shared() is False
+    assert access.cloud_allowed()
 
     monkeypatch.setattr(
-        vectorstore.st, "user", types.SimpleNamespace(email="bob@example.com"), raising=False
+        vectorstore.st,
+        "user",
+        types.SimpleNamespace(is_logged_in=True, email_verified=True, email="bob@example.com"),
+        raising=False,
     )
     wid_bob = vectorstore.get_workspace_id()
     ns_bob = vectorstore.make_namespace("t")
 
     assert wid_alice != wid_bob
     assert ns_alice != ns_bob
-    assert vectorstore.workspace_is_shared() is False
+    assert access.cloud_allowed()
 
 
 def test_delete_topic_vectors_clears_only_topic_namespace(fake_state, monkeypatch):

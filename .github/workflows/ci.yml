@@ -20,7 +20,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install black==24.8.0 pyflakes==3.2.0 pytest \
-            streamlit==1.37.1 numpy pandas requests langchain-core langchain-openai \
+            streamlit==1.69.0 Authlib numpy pandas requests langchain-core langchain-openai \
             rank-bm25 pypdf pymupdf
 
       - name: Check formatting

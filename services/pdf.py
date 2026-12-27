@@ -5,10 +5,12 @@ import os
 import re
 import tempfile
 import time
+from pathlib import Path
 
 import requests
 import streamlit as st
 
+from .access import cloud_allowed
 from .config import PINECONE_API_KEY
 from .log import get_logger
 from .digests import delete_digest_for_paper
@@ -52,7 +54,7 @@ def build_pdf_manifest(file_path, file_name, docs, total_pages=None):
     """
     if total_pages is None:
         try:
-            import fitz
+            import pymupdf as fitz
 
             with fitz.open(file_path) as pdf:
                 total_pages = pdf.page_count
@@ -154,7 +156,7 @@ def has_extractable_text(docs):
 
 def _extract_text_with_fitz(file_path, file_name, topic_name):
     """PyPDF 提取不到文字时回退到 PyMuPDF，兼容扫描版/特殊编码 PDF。"""
-    import fitz
+    import pymupdf as fitz
     from langchain_core.documents import Document
 
     docs = []
@@ -273,10 +275,29 @@ def find_existing_paper(chunks, file_hash):
     return None
 
 
+MAX_ORIGINAL_BYTES = 64 * 1024**2
+
+
+def retain_original(topic, paper, raw):
+    """按会话限制 PDF 原件预算，逐出最早保留的文件时不影响切片。"""
+    files = st.session_state.setdefault("reader_originals", {})
+    files.pop((topic, paper), None)
+    if len(raw) > MAX_ORIGINAL_BYTES:
+        return False
+    while files and sum(map(len, files.values())) + len(raw) > MAX_ORIGINAL_BYTES:
+        old = next(iter(files))
+        files.pop(old)
+        views = st.session_state.get("reader_views", {})
+        if views.get(old[0], {}).get("paper") == old[1]:
+            views.pop(old[0], None)
+    files[topic, paper] = raw
+    return True
+
+
 def remove_paper_from_topic(topic_name, file_name):
     """移除一篇论文的切片：先删云端向量，成功后再更新本地状态。返回是否成功。"""
     t = st.session_state.topics[topic_name]
-    if t["db"]:
+    if t["db"] and cloud_allowed():
         try:
             t["db"].delete(filter={"source_paper": file_name})
         except Exception as e:
@@ -284,6 +305,17 @@ def remove_paper_from_topic(topic_name, file_name):
                 "paper_cloud_delete_failed topic=%s file=%s error=%s", topic_name, file_name, e
             )
             return False
+    st.session_state.get("reader_originals", {}).pop((topic_name, file_name), None)
+    st.session_state.get("reader_views", {}).pop(topic_name, None)
+    st.session_state.get("reader_selections", {}).pop((topic_name, file_name), None)
+    st.session_state.get("review_reports", {}).pop(topic_name, None)
+    st.session_state.get("argument_work", {}).pop(topic_name, None)
+    for msg in st.session_state.get("chat_history", []):
+        if msg.get("topic") == topic_name and (
+            msg.get("scope") == file_name
+            or any(c.get("paper") == file_name for c in msg.get("sources", []))
+        ):
+            msg["retired"] = True
     t["chunks"] = [c for c in t["chunks"] if c.metadata.get("source_paper") != file_name]
     if file_name in t["files"]:
         t["files"].remove(file_name)
@@ -306,15 +338,15 @@ def process_and_add_to_topic(file_path, file_name, api_key, topic_name=None):
         file_hash = file_fingerprint(file_path)
         duplicate = find_existing_paper(t["chunks"], file_hash)
         if duplicate:
+            st.session_state["latest_import"] = (topic_name, duplicate)
+            if Path(file_path).stat().st_size <= MAX_ORIGINAL_BYTES:
+                retain_original(topic_name, duplicate, Path(file_path).read_bytes())
             st.info(f"ℹ️ 《{file_name}》与已入库的《{duplicate}》内容相同，已跳过重复入库。")
             return True
 
-        if not PINECONE_API_KEY:
-            logger.warning("paper_ingest_no_pinecone_key topic=%s file=%s", topic_name, file_name)
-            st.error("🚑 请先在 Streamlit Secrets 中配置 PINECONE_API_KEY")
-            return False
-        os.environ["PINECONE_API_KEY"] = PINECONE_API_KEY
-
+        cloud = bool(PINECONE_API_KEY) and cloud_allowed()
+        if cloud:
+            os.environ["PINECONE_API_KEY"] = PINECONE_API_KEY
         docs = load_pdf_documents(file_path, file_name, topic_name)
         for doc in docs:
             doc.metadata["file_hash"] = file_hash
@@ -322,9 +354,6 @@ def process_and_add_to_topic(file_path, file_name, api_key, topic_name=None):
         chunks, dropped = split_documents_with_stats(docs)
         manifest["chunks"] = len(chunks)
         manifest["dropped_chunks"] = dropped
-        st.session_state.setdefault("paper_manifests", {})[
-            manifest_key(topic_name, file_name)
-        ] = manifest
 
         if not chunks:
             logger.warning(
@@ -341,7 +370,7 @@ def process_and_add_to_topic(file_path, file_name, api_key, topic_name=None):
             )
             return False
 
-        if t["db"] is None:
+        if cloud and t["db"] is None:
             safe_namespace = make_namespace(topic_name)
             t["db"] = get_vectorstore(safe_namespace)
 
@@ -349,7 +378,6 @@ def process_and_add_to_topic(file_path, file_name, api_key, topic_name=None):
         if file_name in t["files"] and not remove_paper_from_topic(topic_name, file_name):
             st.error(f"🚫 《{file_name}》旧切片删除失败，已停止入库，请稍后重试。")
             return False
-        t["chunks"].extend(chunks)
 
         if manifest["empty_pages"]:
             st.warning(
@@ -358,13 +386,18 @@ def process_and_add_to_topic(file_path, file_name, api_key, topic_name=None):
                 "这些页已记录在资料体检中，需要内容时可做 OCR。"
             )
 
-        batch = 10
+        if cloud:
+            batch = 10
+            for i in range(0, len(chunks), batch):
+                t["db"].add_documents(chunks[i : i + batch])
+                time.sleep(0.1)
 
-        # 直接向 Pinecone 批量添加文档向量
-        for i in range(0, len(chunks), batch):
-            t["db"].add_documents(chunks[i : i + batch])
-            time.sleep(0.1)
-
+        t["chunks"].extend(chunks)
+        st.session_state.setdefault("paper_manifests", {})[
+            manifest_key(topic_name, file_name)
+        ] = manifest
+        if Path(file_path).stat().st_size <= MAX_ORIGINAL_BYTES:
+            retain_original(topic_name, file_name, Path(file_path).read_bytes())
         if file_name not in t["files"]:
             t["files"].append(file_name)
         st.session_state.chat_history.append(
@@ -374,7 +407,9 @@ def process_and_add_to_topic(file_path, file_name, api_key, topic_name=None):
                 "topic": topic_name,
             }
         )
-        save_manifest_to_cloud(topic_name, file_name, manifest)
+        if cloud:
+            save_manifest_to_cloud(topic_name, file_name, manifest)
+        st.session_state["latest_import"] = (topic_name, file_name)
         logger.info(
             "paper_ingested topic=%s file=%s chunks=%d elapsed_ms=%.0f",
             topic_name,

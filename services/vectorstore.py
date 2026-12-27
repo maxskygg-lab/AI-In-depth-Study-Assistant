@@ -6,6 +6,7 @@ import time
 
 import streamlit as st
 
+from .access import cloud_allowed, get_workspace_id, legacy_owner
 from .config import PINECONE_API_KEY, PINECONE_INDEX_NAME
 from .embeddings import get_embeddings_model
 from .log import get_logger
@@ -13,69 +14,18 @@ from .log import get_logger
 logger = get_logger("vectorstore")
 
 
-def get_workspace_id():
-    """稳定的工作区标识（跨会话不变），用于 namespace 隔离。
-
-    登录邮箱始终参与标识计算，防止 secrets 里的 WORKSPACE_ID 覆盖登录用户隔离；
-    未登录时优先用 WORKSPACE_ID，否则回退固定 default（共享工作区）。绝不使用随机值，
-    否则每次刷新页面 namespace 都会变，导致上传的数据“消失”。
-    """
-    email = None
-    for attr in ("user", "experimental_user"):
-        try:
-            email = getattr(getattr(st, attr), "email", None)
-            if email:
-                break
-        except Exception as e:
-            logger.debug("workspace_email_unavailable attr=%s error=%s", attr, e)
-            email = None
-
-    secret_ws = ""
-    try:
-        if "WORKSPACE_ID" in st.secrets and str(st.secrets["WORKSPACE_ID"]).strip():
-            secret_ws = str(st.secrets["WORKSPACE_ID"]).strip()
-    except Exception as e:
-        logger.debug("workspace_secret_unavailable error=%s", e)
-
-    # 登录状态可能在会话中途变化，缓存键需区分邮箱
-    cache_key = f"{email or ''}|{secret_ws}"
-    if (
-        st.session_state.get("wm_workspace_cache_key") == cache_key
-        and "wm_workspace_id" in st.session_state
-    ):
-        return st.session_state["wm_workspace_id"]
-
-    if email and secret_ws:
-        wid = hashlib.sha1(f"{email}:{secret_ws}".encode()).hexdigest()[:16]
-        source = "email+secret"
-    elif email:
-        wid = hashlib.sha1(str(email).encode()).hexdigest()[:16]
-        source = "email"
-    elif secret_ws:
-        wid = hashlib.sha1(secret_ws.encode()).hexdigest()[:16]
-        source = "secret"
-    else:
-        wid = "default"
-        source = "fallback"
-
-    st.session_state["wm_workspace_cache_key"] = cache_key
-    st.session_state["wm_workspace_id"] = wid
-    st.session_state["wm_workspace_source"] = source
-    return wid
-
-
-def workspace_is_shared():
-    """未登录且未配置专属 WORKSPACE_ID 时，所有访问者共用同一个工作区。"""
-    get_workspace_id()
-    return st.session_state.get("wm_workspace_source") == "fallback"
-
-
 def make_namespace(topic_name):
     return hashlib.sha1(f"{get_workspace_id()}:{topic_name}".encode("utf-8")).hexdigest()
 
 
-@st.cache_resource
 def get_vectorstore(namespace):
+    if not cloud_allowed():
+        raise PermissionError("临时会话不访问云端向量库")
+    return _cached_store(namespace)
+
+
+@st.cache_resource
+def _cached_store(namespace):
     from langchain_pinecone import PineconeVectorStore
 
     return PineconeVectorStore(
@@ -161,6 +111,8 @@ def _fetch_vectors(idx, ids, ns, max_url_chars=3000):
 
 def restore_topic_from_pinecone(topic_name, verbose=False):
     """从 Pinecone 云端恢复某主题已入库的论文清单与切片，支持重开页面继续研读。"""
+    if not cloud_allowed():
+        return
     t = st.session_state.topics.get(topic_name)
     if not t:
         logger.debug("restore_skipped topic=%s reason=no_topic", topic_name)
@@ -181,18 +133,7 @@ def restore_topic_from_pinecone(topic_name, verbose=False):
         if not ids:
             logger.info("restore_empty topic=%s ns=%s", topic_name, ns)
             if verbose:
-                exist = {}
-                try:
-                    stats = idx.describe_index_stats()
-                    ns_map = getattr(stats, "namespaces", None) or {}
-                    exist = {k: _ns_vector_count(v) for k, v in ns_map.items()}
-                except Exception as e:
-                    exist = {"__err__": str(e)}
-                st.info(
-                    f"云端主题「{topic_name}」暂无数据。\n\n"
-                    f"本应用应查 namespace = `{ns}`\n\n"
-                    f"索引现有 namespace / 记录数 = `{exist}`"
-                )
+                st.info(f"云端主题「{topic_name}」暂无数据。")
             t["db"] = get_vectorstore(ns)
             return
 
@@ -253,7 +194,7 @@ def delete_topic_vectors(topic_name):
     成功返回 True；失败返回 False，由调用方决定是否保留主题，
     否则「从云端发现已有主题」会把这些向量重新扫成一个主题。
     """
-    if not PINECONE_API_KEY:
+    if not PINECONE_API_KEY or not cloud_allowed():
         # 没有密钥时云端无法读写，本地主题可以直接删除
         return True
     ns = make_namespace(topic_name)
@@ -274,6 +215,8 @@ def delete_topic_vectors(topic_name):
 
 def migrate_legacy_namespaces(topic_name):
     """把散落在旧 namespace 的向量，按正文去重后搬到当前稳定 namespace（不动旧数据）。"""
+    if not legacy_owner():
+        return 0
     started = time.perf_counter()
     ns = make_namespace(topic_name)
     api_key = PINECONE_API_KEY or ""
@@ -283,9 +226,9 @@ def migrate_legacy_namespaces(topic_name):
     idx = Pinecone(api_key=api_key).Index(PINECONE_INDEX_NAME)
     stats = idx.describe_index_stats()
     ns_map = getattr(stats, "namespaces", None) or {}
-    src = [k for k, v in ns_map.items() if k != ns and _ns_vector_count(v) > 0]
     legacy_ns = {topic_name.encode("utf-8").hex(), "ns_" + topic_name.encode("utf-8").hex()}
 
+    src = [k for k in legacy_ns if k in ns_map and _ns_vector_count(ns_map[k]) > 0]
     unique = {}
     for s in src:
         try:
@@ -297,7 +240,7 @@ def migrate_legacy_namespaces(topic_name):
                 if not text:
                     continue
                 # 只迁移属于当前主题的数据，避免把其它主题搬进来
-                if md.get("topic") != topic_name and s not in legacy_ns:
+                if md.get("topic") and md.get("topic") != topic_name:
                     continue
                 h = hashlib.sha1(text.encode("utf-8")).hexdigest()
                 if h in unique:
@@ -347,6 +290,8 @@ def active_topic_data():
 
 def _pinecone_index():
     """统一获取 Pinecone Index 句柄（与主题数据共用同一索引）。"""
+    if not cloud_allowed():
+        raise PermissionError("临时会话不访问云端索引")
     from pinecone import Pinecone
 
     os.environ.setdefault("PINECONE_API_KEY", PINECONE_API_KEY or "")
@@ -355,7 +300,7 @@ def _pinecone_index():
 
 def rebuild_topic_index(topic_name, api_key):
     t = st.session_state.topics[topic_name]
-    if not t["chunks"]:
+    if not t["chunks"] or not cloud_allowed() or not PINECONE_API_KEY:
         t["db"] = None
         return
 

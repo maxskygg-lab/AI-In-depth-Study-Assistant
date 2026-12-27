@@ -40,7 +40,11 @@ def filter_chat_history(messages, topic_name, limit=None, roles=None):
 
 def chat_history_for_llm(messages, topic_name, scope=None):
     """检索和生成仅使用同一阅读范围的历史，移除只在上一轮有效的编号。"""
-    history = filter_chat_history(messages, topic_name, roles=("user", "assistant"))
+    history = [
+        m
+        for m in filter_chat_history(messages, topic_name, roles=("user", "assistant"))
+        if not m.get("retired")
+    ]
     if scope is not None:
         history = [m for m in history if m.get("scope") == scope]
     result = []
@@ -54,6 +58,12 @@ def chat_history_for_llm(messages, topic_name, scope=None):
 
 def drop_topic_chat_history(topic_name):
     """删除或清空主题时，一并移除它的对话记录。"""
+    st.session_state.get("reader_views", {}).pop(topic_name, None)
+    for name in ("reader_originals", "reader_selections"):
+        cache = st.session_state.get(name, {})
+        for key in list(cache):
+            if key[0] == topic_name:
+                cache.pop(key)
     st.session_state.get("review_reports", {}).pop(topic_name, None)
     st.session_state.get("argument_work", {}).pop(topic_name, None)
     st.session_state.chat_history = [
@@ -444,7 +454,7 @@ def get_paper_digest(paper, chunks, api_key, ss_key="", with_meta=True, topic_na
         response = llm.invoke(build_digest_prompt(paper, selected, meta))
         digest = response.content.strip()
     except Exception as e:
-        logger.warning("paper_digest_failed paper=%s error=%s", paper, e)
+        logger.warning("paper_digest_failed paper=%s error=%s", paper, type(e).__name__)
         # 失败兜底只供本轮降级使用：不写缓存、不上云，避免失败结果被后续提问一直复用
         return {
             "digest": "（摘要生成失败，以下为代表性原文摘录）\n"

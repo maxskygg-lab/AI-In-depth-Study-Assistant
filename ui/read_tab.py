@@ -11,15 +11,17 @@ from services.context import (
     filter_chat_history,
     is_completeness_question,
 )
+from services.llm import model_error
+from services.access import cloud_allowed
 from services.log import get_logger
 from services.notes import answer_note_content, save_note_to_cloud
 from services.pdf import reconstruct_manifest_from_chunks
 from services.vectorstore import active_topic_data
 from ui.layout import section_header
+from ui.reader import SCOPE_ALL, open_source, render_reader, view_for
 from ui.review_panel import render_review_panel
 
 logger = get_logger("ui.read")
-SCOPE_ALL = "🌐 全库综合 (对比/综述)"
 
 
 def _render_source_cards(cards, retrieval_queries=None, timings=None, turn_id=None):
@@ -57,7 +59,29 @@ def _answer_actions(msg):
     turn_id = msg.get("turn_id")
     if msg.get("warning"):
         st.warning(msg["warning"])
-    if msg.get("sources") or msg.get("retrieval_queries"):
+    cards = msg.get("sources", [])
+    if msg.get("retired"):
+        st.caption("原论文已移除或换版，保留旧回答供查看，已停用原页跳转。")
+    elif turn_id and cards:
+        st.caption("点击编号定位原页。高亮显示本轮证据的开头，结论需结合上下文核对。")
+        for start in range(0, len(cards), 3):
+            for i, (col, card) in enumerate(zip(st.columns(3), cards[start : start + 3]), start):
+                col.button(
+                    f"[{card['sid']}] P{card['page']}",
+                    help=card["paper"],
+                    key=f"cite_{turn_id}_{i}",
+                    on_click=open_source,
+                    args=(
+                        msg["topic"],
+                        card["paper"],
+                        card["page"],
+                        card["snippet"].removesuffix("…"),
+                        card["sid"] + " · 证据开头",
+                        msg["scope"],
+                    ),
+                    use_container_width=True,
+                )
+    if cards or msg.get("retrieval_queries"):
         with st.expander("📚 引用来源与检索依据", expanded=False):
             _render_source_cards(
                 msg.get("sources", []), msg.get("retrieval_queries"), msg.get("timings"), turn_id
@@ -84,7 +108,9 @@ def _answer_actions(msg):
                 "ts": datetime.now().strftime("%Y-%m-%d %H:%M"),
             }
             st.session_state.notes.append(note)
-            if save_note_to_cloud(note):
+            if not cloud_allowed():
+                st.toast("已保存到当前会话，刷新前请导出。")
+            elif save_note_to_cloud(note):
                 st.toast("已保存并同步到云端", icon="📌")
             else:
                 st.toast("笔记已暂存，云端同步失败，可先导出备份", icon="⚠️")
@@ -92,10 +118,13 @@ def _answer_actions(msg):
 
 
 def _run_turn(prompt, mode, t, topic_name, selected_scope, user_api_key, ss_api_key):
-    if not t["db"] and mode != "completeness":
+    if not t["chunks"] and not t["db"] and mode != "completeness":
         st.error("请先在左侧上传 PDF 或从检索页下载论文入库！")
         return
 
+    if mode != "completeness" and not user_api_key:
+        st.info("请先配置 DeepSeek API Key，再使用问答。")
+        return
     history = chat_history_for_llm(st.session_state.chat_history, topic_name, selected_scope)
     turn_id = uuid.uuid4().hex
     st.session_state.chat_history.append(
@@ -168,8 +197,8 @@ def _run_turn(prompt, mode, t, topic_name, selected_scope, user_api_key, ss_api_
             _answer_actions(message)
         except Exception as e:
             status_box.update(label="研读失败", state="error")
-            logger.exception("chat_failed topic=%s error=%s", topic_name, e)
-            st.error(f"发生错误: {str(e)}")
+            logger.warning("chat_failed error=%s", type(e).__name__)
+            st.error(model_error(e, "本轮研读失败，请检查资料和模型配置。"))
 
 
 def render_read_tab(user_api_key, ss_api_key):
@@ -183,6 +212,8 @@ def render_read_tab(user_api_key, ss_api_key):
         st.session_state[f"read_scope_{topic_name}"] = single[1]
     if review_plan:
         st.session_state[f"read_scope_{topic_name}"] = SCOPE_ALL
+    if review_plan:
+        st.session_state.get("reader_views", {}).pop(topic_name, None)
     section_header("📖 研读空间")
 
     with st.container(border=True):
@@ -201,8 +232,6 @@ def render_read_tab(user_api_key, ss_api_key):
                 st.caption(f"全库对比 · {len(t['files'])} 篇论文。切换阅读范围可查看各自的对话。")
             else:
                 st.caption("单篇精读 · 只检索本篇并使用本篇的对话历史。")
-
-    st.divider()
 
     if t["files"]:
         with st.expander("🩺 资料体检（页级完整性）", expanded=False):
@@ -240,11 +269,52 @@ def render_read_tab(user_api_key, ss_api_key):
                         f"低质量 {low_quality}，{manifest.get('chunks', 0)} 个 chunk"
                     )
 
-    if selected_scope == SCOPE_ALL and t["files"]:
+    view = view_for(topic_name, selected_scope, t["files"]) if t["files"] else None
+    dual = False
+    if view:
+        toggle, picker = st.columns([1, 3])
+        dual = toggle.toggle("双栏精读", value=view["visible"], key="dual_" + view["id"])
+        if dual and selected_scope == SCOPE_ALL:
+            paper = picker.selectbox(
+                "左栏原文",
+                t["files"],
+                index=t["files"].index(view["paper"]),
+                key="left_" + view["id"],
+                label_visibility="collapsed",
+            )
+            if paper != view["paper"]:
+                view.update(
+                    paper=paper,
+                    page=1,
+                    ref="",
+                    quote="",
+                    back=False,
+                    visible=True,
+                    id=uuid.uuid4().hex,
+                )
+                st.rerun()
+    if selected_scope == SCOPE_ALL and t["files"] and not dual:
         render_review_panel(topic_name, t, user_api_key, review_plan)
-        st.divider()
+    if dual:
+        left, right = st.columns([1.1, 1], gap="medium")
+        with left.container(border=True):
+            render_reader(topic_name, t, view, user_api_key)
+        with right.container(border=True):
+            st.markdown("#### 研读问答")
+            st.caption(
+                "当前向全库提问，左栏切换不影响检索范围。"
+                if selected_scope == SCOPE_ALL
+                else "仅使用当前论文回答，点击来源可回到对应页。"
+            )
+            _chat(t, topic_name, selected_scope, user_api_key, ss_api_key, True)
+        if selected_scope == SCOPE_ALL:
+            render_review_panel(topic_name, t, user_api_key)
+    else:
+        _chat(t, topic_name, selected_scope, user_api_key, ss_api_key, False)
 
-    b1, b2, _ = st.columns([1.2, 1.4, 3])
+
+def _chat(t, topic_name, selected_scope, user_api_key, ss_api_key, dual):
+    b1, b2, _ = st.columns([1.2, 1.4, 0.1 if dual else 3])
     completeness_clicked = b1.button("🩺 资料体检报告", disabled=not t["files"])
     deep_dive_clicked = b2.button(
         "🔬 深度解读本篇",
@@ -264,24 +334,28 @@ def render_read_tab(user_api_key, ss_api_key):
     elif deep_dive_clicked:
         pending_action = ("请对本篇论文做结构化深度解读。", "deep_dive")
 
-    topic_history = filter_chat_history(st.session_state.chat_history, topic_name)
+    topic_history = filter_chat_history(
+        st.session_state.chat_history, topic_name, roles=("user", "assistant")
+    )
     topic_history = [m for m in topic_history if m.get("scope", selected_scope) == selected_scope]
-    if not topic_history:
-        with st.chat_message("assistant"):
-            st.markdown(
-                f"👋 我是你的 DeepSeek 研读助手。当前主题库中有 **{len(t['files'])}** 篇论文。"
-            )
-            if t["files"]:
+    transcript = st.container(height=520) if dual else st.container()
+    with transcript:
+        if not topic_history:
+            with st.chat_message("assistant"):
                 st.markdown(
-                    "你可以问我：\n- *这篇论文的核心方法是什么？* (建议选择单篇范围)\n"
-                    "- *对比不同论文的方法与实验结果差异* (建议选择全库范围)"
+                    f"👋 我是你的 DeepSeek 研读助手。当前主题库中有 **{len(t['files'])}** 篇论文。"
                 )
+                if t["files"]:
+                    st.markdown(
+                        "你可以问我：\n- *这篇论文的核心方法是什么？* (建议选择单篇范围)\n"
+                        "- *对比不同论文的方法与实验结果差异* (建议选择全库范围)"
+                    )
 
-    for msg in topic_history:
-        with st.chat_message(msg["role"]):
-            st.markdown(msg["content"])
-            if msg.get("role") == "assistant":
-                _answer_actions(msg)
+        for msg in topic_history:
+            with st.chat_message(msg["role"]):
+                st.markdown(msg["content"])
+                if msg.get("role") == "assistant":
+                    _answer_actions(msg)
 
     chat_prompt = st.chat_input("输入问题...")
     if chat_prompt:
@@ -290,4 +364,5 @@ def render_read_tab(user_api_key, ss_api_key):
 
     if pending_action:
         prompt, mode = pending_action
-        _run_turn(prompt, mode, t, topic_name, selected_scope, user_api_key, ss_api_key)
+        with transcript:
+            _run_turn(prompt, mode, t, topic_name, selected_scope, user_api_key, ss_api_key)

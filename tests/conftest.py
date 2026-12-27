@@ -1,6 +1,7 @@
 """pytest 公共配置：把仓库根目录加入 sys.path，并提供最小化的 session_state 桩。"""
 
 import sys
+from types import SimpleNamespace
 from pathlib import Path
 
 import pytest
@@ -30,4 +31,10 @@ def fake_state(monkeypatch):
     state = FakeSessionState()
     monkeypatch.setattr(st, "session_state", state)
     monkeypatch.setattr(st, "secrets", {})
+    monkeypatch.setattr(
+        st,
+        "user",
+        SimpleNamespace(email="test@example.org", is_logged_in=True, email_verified=True),
+        raising=False,
+    )
     return state

@@ -8,7 +8,9 @@ from datetime import datetime
 import streamlit as st
 
 from services import review
-from services.llm import get_deepseek_llm
+from services.llm import get_deepseek_llm, model_error
+from services.access import cloud_allowed
+from ui.reader import open_source
 from services.log import get_logger
 from services.notes import save_note_to_cloud
 from services.project import project_state
@@ -38,6 +40,8 @@ def _extract(papers, chunks, fields, focus, api_key):
             coverage.append(f"{paper} · {count} 段")
         except Exception as exc:
             logger.warning("review_row_failed paper=%s error=%s", paper, type(exc).__name__)
+            if getattr(exc, "status_code", None) in (401, 402, 404, 429):
+                raise
             row = [review.Cell(paper, field, "抽取失败") for field in fields]
             coverage.append(f"{paper} · 抽取失败，请检查模型配置或重试")
         cells.extend(row)
@@ -66,7 +70,9 @@ def _save(topic, report, content):
     }
     st.session_state.notes.append(note)
     report["saved"] = content
-    if save_note_to_cloud(note):
+    if not cloud_allowed():
+        st.success("已保存到本次会话。刷新前请导出。")
+    elif save_note_to_cloud(note):
         st.success("已将当前版本和引文保存至「我的笔记」。")
     else:
         st.warning("笔记暂存于当前页面，云端同步失败。可先下载 Markdown 备份。")
@@ -155,6 +161,13 @@ def _render_report(topic, report, api_key, chunks):
         )
         st.write(matched[ref].value)
         st.text(matched[ref].quote)
+        cell = matched[ref]
+        st.button(
+            f"在原文中查看 [{ref}] · P{cell.page}",
+            key="locate_" + report["id"],
+            on_click=open_source,
+            args=(topic, cell.paper, cell.page, cell.quote, ref + " · " + cell.field),
+        )
         excluded = st.multiselect(
             "排除不适用的证据",
             list(matched),
@@ -280,7 +293,7 @@ def render_review_panel(topic, data, api_key, plan=None):
                     reports[topic] = dict(new_report, template=template)
             except Exception as exc:
                 logger.warning("review_failed error=%s", type(exc).__name__)
-                st.error("无法开始抽取，请检查模型配置后重试。")
+                st.error(model_error(exc, "无法开始抽取，请检查模型配置后重试。"))
         report = reports.get(topic)
         if report:
             original = report["request"][0]

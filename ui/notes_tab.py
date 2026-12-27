@@ -4,6 +4,7 @@ import html
 
 import streamlit as st
 
+from services.access import cloud_allowed
 from services.config import PINECONE_API_KEY
 from services.log import get_logger
 from services.notes import (
@@ -19,12 +20,11 @@ logger = get_logger("ui.notes")
 
 
 def render_notes_tab():
+    cloud = bool(PINECONE_API_KEY) and cloud_allowed()
     section_header("📌 我的笔记库")
     c_spacer, c_sync = st.columns([4, 1])
     with c_sync:
-        if PINECONE_API_KEY and st.button(
-            "🔄 同步云端笔记", help="重新从云端拉取并合并本工作区的笔记"
-        ):
+        if cloud and st.button("🔄 同步云端笔记", help="重新从云端拉取并合并本工作区的笔记"):
             try:
                 with st.spinner("同步中..."):
                     n_cloud = sync_notes_from_cloud()
@@ -94,7 +94,7 @@ def render_notes_tab():
                 with h3:
                     if st.button("🗑️", key=f"delnote_{note['id']}"):
                         # 先删云端，成功后再删本地；失败则保留，避免刷新后又“复活”
-                        if not PINECONE_API_KEY or delete_notes_in_cloud([note["id"]]):
+                        if not cloud or delete_notes_in_cloud([note["id"]]):
                             st.session_state.notes = [
                                 n for n in st.session_state.notes if n["id"] != note["id"]
                             ]
@@ -109,7 +109,7 @@ def render_notes_tab():
         st.caption("清空会同时移除全部研究计划、筛选清单和研读笔记。")
         allow_clear = confirm_destructive("我确认清空所有主题的全部笔记", "confirm_notes_clear")
         if st.button("🗑️ 清空所有笔记", type="secondary", disabled=not allow_clear):
-            if PINECONE_API_KEY and not clear_notes_in_cloud():
+            if cloud and not clear_notes_in_cloud():
                 st.warning("云端清空失败，已停止本地清空以免数据不一致，请稍后重试。")
             else:
                 st.session_state.notes = []
