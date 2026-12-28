@@ -12,7 +12,8 @@ from services.context import (
     is_completeness_question,
 )
 from services.llm import model_error
-from services.access import cloud_allowed
+from services.access import cloud_allowed, personal_active
+from services.personal import sync_personal
 from services.log import get_logger
 from services.notes import answer_note_content, save_note_to_cloud
 from services.pdf import reconstruct_manifest_from_chunks
@@ -108,7 +109,10 @@ def _answer_actions(msg):
                 "ts": datetime.now().strftime("%Y-%m-%d %H:%M"),
             }
             st.session_state.notes.append(note)
-            if not cloud_allowed():
+            if personal_active():
+                if sync_personal():
+                    st.toast("已保存至个人文库")
+            elif not cloud_allowed():
                 st.toast("已保存到当前会话，刷新前请导出。")
             elif save_note_to_cloud(note):
                 st.toast("已保存并同步到云端", icon="📌")
@@ -194,6 +198,8 @@ def _run_turn(prompt, mode, t, topic_name, selected_scope, user_api_key, ss_api_
                 "warning": warning,
             }
             st.session_state.chat_history.append(message)
+            if personal_active() and not sync_personal():
+                st.warning("本轮问答暂未同步。" + st.session_state["_personal_error"])
             _answer_actions(message)
         except Exception as e:
             status_box.update(label="研读失败", state="error")

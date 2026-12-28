@@ -125,7 +125,7 @@ def restore_topic_from_pinecone(topic_name, verbose=False):
         logger.debug("restore_skipped topic=%s reason=no_topic", topic_name)
         return
     if t.get("chunks") and t.get("files"):
-        return
+        return True
     ns = make_namespace(topic_name)
     api_key = PINECONE_API_KEY or ""
     started = time.perf_counter()
@@ -142,7 +142,7 @@ def restore_topic_from_pinecone(topic_name, verbose=False):
             if verbose:
                 st.info(f"云端主题「{topic_name}」暂无数据。")
             t["db"] = get_vectorstore(ns)
-            return
+            return True
 
         docs, files = [], []
         vectors = _fetch_vectors(idx, ids, ns)
@@ -176,6 +176,8 @@ def restore_topic_from_pinecone(topic_name, verbose=False):
                 len(docs),
                 (time.perf_counter() - started) * 1000,
             )
+            t["restore_incomplete"] = len(docs) < len(ids) or len(ids) >= 20000
+            return not t["restore_incomplete"]
         else:
             st.warning(f"云端找到 {len(ids)} 条向量，但未能还原正文（metadata 缺少 text 字段）。")
             t["db"] = get_vectorstore(ns)

@@ -2,7 +2,8 @@
 
 import streamlit as st
 
-from services.access import cloud_allowed
+from services.access import cloud_allowed, personal_active
+from services.personal import sync_personal
 from services.config import PINECONE_API_KEY
 from services.notes import save_note_to_cloud
 from services.project import DECISIONS, screening_note
@@ -35,7 +36,11 @@ def save_project_note(note):
     notes = st.session_state.notes
     notes[:] = [n for n in notes if n["id"] != note["id"]]
     notes.append(note)
-    if not PINECONE_API_KEY or not cloud_allowed():
+    if personal_active():
+        st.session_state.project_notice = ""
+        if sync_personal():
+            st.toast("已保存至个人文库")
+    elif not PINECONE_API_KEY or not cloud_allowed():
         st.session_state.project_notice = "当前为临时工作区，记录仅在本次会话保留，请下载备份。"
     elif not save_note_to_cloud(note):
         st.session_state.project_notice = (

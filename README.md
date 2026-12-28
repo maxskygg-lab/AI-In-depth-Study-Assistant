@@ -8,13 +8,17 @@
 
 [![CI](https://github.com/maxskygg-lab/AI-In-depth-Study-Assistant/actions/workflows/ci.yml/badge.svg)](https://github.com/maxskygg-lab/AI-In-depth-Study-Assistant/actions/workflows/ci.yml)
 
-**在线体验**：<https://znxrlnv5dlnfxrhmvhhqhe.streamlit.app/>
+**在线体验**　[进入论文工作台](https://znxrlnv5dlnfxrhmvhhqhe.streamlit.app/?embed=true) · [标准入口](https://znxrlnv5dlnfxrhmvhhqhe.streamlit.app/)
 
 ![界面概览](docs/assets/overview.png)
 
 ---
 
 ## 最近更新
+
+在侧栏选择「创建个人文库」即可开始。请先复制登录码，再点「已保存登录码，创建并进入」。换设备或刷新后展开「登录个人文库」，粘贴同一码即可恢复。无需邮箱或 GitHub。登录码是访问凭据，请独自保管，遗失后无法找回。
+
+点击「下载我的数据」可将当前主题或全部主题打包为 ZIP。压缩包内可离线阅读笔记、问答和论文文字，也可用文献管理软件打开筛选结果中的 BibTeX 和 RIS。请在离开会话前勾选是否附上仍可用的 PDF 原件。
 
 | 日期 | 变更 |
 |------|------|
@@ -195,6 +199,7 @@ pyflakes app.py services ui tests
 | `DEEPSEEK_MODEL` | 否 | 默认 `deepseek-flash`，采用非思考模式 |
 | `PINECONE_API_KEY` | 按功能 | 个人云端同步及向量检索 |
 | `PINECONE_INDEX_NAME` | 否 | 索引名，默认 `arxiv-papers` |
+| `PERSONAL_LOGIN` | 否 | 已配置 Pinecone 且未配置 `[auth]` 时默认开放登录码。显式填 `true` 可与 OIDC 并用，`false` 暂停新登录 |
 | `SS_API_KEY` | 否 | Semantic Scholar 引用数据，缺失时降级 |
 | `WORKSPACE_ID` | 否 | 固定的工作区标识，单独填写不能启用云端同步 |
 | `LEGACY_GITHUB_USER_ID` | 否 | Auth0 模式下原文库所有者的 GitHub 数字 ID |
@@ -210,7 +215,9 @@ pyflakes app.py services ui tests
 
 默认访客在独立的临时会话中工作，PDF 在服务器内存解析。可检索、阅读、筛选、摘录和导出。访客问答使用按论文分配的关键词检索与代表片段，临时资料不读写 Pinecone。刷新、断开会话或登录前请导出记录。模型功能仍会把本次请求所需的文字发送给 DeepSeek。
 
-需要跨设备保存时，按[邮箱注册、GitHub 登录与旧文库配置](docs/login.md)启用 Auth0 和 Pinecone。侧栏「登录 / 注册」打开托管登录页。邮箱用户验证邮箱后重新登录，GitHub 用户直接选择 GitHub。两种方式即使邮箱相同也会打开独立文库。PDF 原件仅在本次会话内保留。
+使用登录码创建新文库会带入当前访客的研究记录。每次重新登录已有文库前，请先备份临时资料。登录码文库通过 Pinecone 单独存储加密快照，包含主题、论文文字、问答、已保存的笔记、计划和筛选记录。使用与访客相同的关键词检索和代表性片段检索，保存资料无须下载向量模型。请等待「已同步」再关闭页面。
+
+按需启用[邮箱注册、GitHub 登录与旧文库配置](docs/login.md)。登录码和第三方账号各自独立。PDF 原件仅在本次会话内保留。
 
 原匿名资料留在原索引中。管理员确认归属后，在 Secrets 顶层填写 `LEGACY_GITHUB_USER_ID`，保持 `WORKSPACE_ID` 和索引不变。只有该 GitHub 身份使用旧文库。登录 Streamlit 管理后台不会自动登录应用。以前使用其他单一 OIDC 服务的站点仍可沿用原邮箱工作区，切换前请先导出个人资料，登录方式之间不会自动合并数据。
 
@@ -234,7 +241,7 @@ pyflakes app.py services ui tests
 - **表格与公式抽取有限**：仅保留文本层内容，复杂表格可能丢失结构
 - **需要自备密钥**：完整功能需要 DeepSeek 与 Pinecone。无密钥可试用手动计划、示例、快速检索、筛选与导出。未配置 Pinecone 时仅在当前会话保存，刷新前请下载备份。Semantic Scholar Key 可选
 - **公开演示环境使用个人额度**：可能因限流或额度不足暂时不可用
-- 临时工作区只保留当前会话的记录。需跨设备使用时，请按上方说明配置应用内登录和 Pinecone。
+- 临时工作区只保留当前会话的记录。登录码文库限制为 20 MiB 未压缩文本或约 5.49 MiB 压缩数据，先达到的限制生效。超限或遇到同步冲突时请先下载本页数据。使用境外云端服务前，请确认资料适合上传。
 - **多轮追问会带上最近 12 条对话**：追问越密集，单次提问消耗的 token 越多
 - **对比按片段取样**。可能漏掉表格、跨段结论或没命中关键词的证据。建议分批对比，缺失项需查原文。
 

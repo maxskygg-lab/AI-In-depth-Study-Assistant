@@ -5,7 +5,7 @@ import tempfile
 
 import streamlit as st
 
-from services.access import auth0_issuer, cloud_allowed, legacy_owner
+from services.access import auth0_issuer, cloud_allowed, legacy_owner, personal_active
 from services.config import get_secret, PINECONE_API_KEY
 from services.context import drop_topic_chat_history
 from services.digests import delete_digests_for_topic
@@ -21,7 +21,9 @@ from services.vectorstore import (
     rebuild_topic_index,
     restore_topic_from_pinecone,
 )
+from ui.archive import render_archive
 from ui.layout import confirm_destructive
+from ui.personal import render_personal
 from ui.workspace import READ, navigate
 
 logger = get_logger("ui.sidebar")
@@ -42,9 +44,20 @@ def _clear_local_topic_caches(topic_name):
 
 
 def _render_account(cloud):
-    """登录在身份提供方完成。这里只展示当前会话实际可用的保存方式。"""
+    """站内登录码和可选的第三方登录分别绑定独立文库。"""
     auth0 = bool(auth0_issuer())
     logged_in = getattr(getattr(st, "user", None), "is_logged_in", False) is True
+    if personal_active():
+        render_personal()
+        return
+    if (
+        not logged_in
+        and PINECONE_API_KEY
+        and get_secret("PERSONAL_LOGIN", not get_secret("auth", {})) in (True, "true")
+    ):
+        render_personal()
+        if st.session_state.get("_issued_code"):
+            return
     if logged_in:
         if hasattr(st, "logout"):
             st.button("退出登录", on_click=st.logout, help="退出前请确认笔记已同步或导出。")
@@ -76,7 +89,9 @@ def _render_account(cloud):
         st.caption("个人工作区 · 论文文本和笔记可同步，PDF 原件仅在本会话保留。")
     else:
         st.info(
-            "临时工作区 · 可上传 PDF、对比和保存笔记。刷新或登录前请先导出，资料不会同步到云端。"
+            "临时工作区 · 刷新后清空。请先下载资料，或创建个人文库保存进度。"
+            if PINECONE_API_KEY and not get_secret("auth", {})
+            else "临时工作区 · 刷新或登录前请先下载资料。"
         )
 
 
@@ -96,6 +111,7 @@ def render_sidebar(user_api_key, ss_api_key):
             unsafe_allow_html=True,
         )
         _render_account(cloud)
+        render_archive(cloud)
         if not ss_api_key:
             st.caption("⚠️ 未配置 SS_API_KEY，引用数与关联图谱可能受限流影响")
 

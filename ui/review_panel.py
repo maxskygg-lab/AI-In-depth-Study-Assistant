@@ -9,7 +9,8 @@ import streamlit as st
 
 from services import review
 from services.llm import get_deepseek_llm, model_error
-from services.access import cloud_allowed
+from services.access import cloud_allowed, personal_active
+from services.personal import sync_personal
 from ui.reader import open_source
 from services.log import get_logger
 from services.notes import save_note_to_cloud
@@ -70,7 +71,12 @@ def _save(topic, report, content):
     }
     st.session_state.notes.append(note)
     report["saved"] = content
-    if not cloud_allowed():
+    if personal_active():
+        if sync_personal():
+            st.success("已将当前版本和引文保存至个人文库。")
+        else:
+            st.warning("笔记尚未同步。" + st.session_state["_personal_error"])
+    elif not cloud_allowed():
         st.success("已保存到本次会话。刷新前请导出。")
     elif save_note_to_cloud(note):
         st.success("已将当前版本和引文保存至「我的笔记」。")

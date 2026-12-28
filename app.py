@@ -6,6 +6,7 @@ from services.digests import load_digests_from_cloud
 from services.log import get_logger, setup_logging
 from services.manifests import load_manifests_from_cloud
 from services.notes import retry_unsynced_notes, sync_notes_from_cloud
+from services.personal import sync_personal
 from services.topics import load_topics_from_cloud
 from ui.argument_tab import render_argument_tab
 from ui.layout import setup_page
@@ -47,6 +48,9 @@ defaults = {
 for k, v in defaults.items():
     if k not in st.session_state:
         st.session_state[k] = v
+
+# 主题切换、导入、删除均会重跑。只在数据变化时发起保存，先提交再显示同步结果。
+sync_personal()
 
 # --- 启动时恢复云端主题列表（每个会话一次；失败不阻塞应用启动） ---
 if use_cloud and not st.session_state.get("topics_loaded"):

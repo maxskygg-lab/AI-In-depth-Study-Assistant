@@ -5,7 +5,8 @@ import json
 
 import streamlit as st
 
-from .access import cloud_allowed
+from .access import cloud_allowed, personal_active
+from .personal import sync_personal
 
 from .config import PINECONE_API_KEY
 from .embeddings import get_embeddings_model
@@ -111,6 +112,11 @@ def _existing_names(idx, namespace):
 
 def save_topics_to_cloud(removed=None):
     """把当前主题列表和选中主题写入云端；与云端已有列表合并，避免旧会话覆盖新主题。"""
+    if personal_active():
+        if not sync_personal():
+            st.warning("当前入库尚未同步。" + st.session_state["_personal_error"])
+            return False
+        return True
     if not PINECONE_API_KEY or not cloud_allowed():
         _set_sync("save", False, error="未配置 PINECONE_API_KEY")
         return False

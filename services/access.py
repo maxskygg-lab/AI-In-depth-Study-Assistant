@@ -1,4 +1,4 @@
-"""根据 Streamlit 验证过的身份选择工作区。应用不接收登录凭据。"""
+"""隔离访客、站内登录码和 Streamlit OIDC 用户的工作区。"""
 
 import hashlib
 import math
@@ -115,6 +115,8 @@ def _authenticated_identity():
 
 
 def _identity():
+    if _user() is None and st.session_state.get("_personal_session"):
+        return st.session_state["_personal_session"].workspace, "personal"
     return _authenticated_identity() or (
         st.session_state.setdefault("_guest_workspace", uuid.uuid4().hex),
         "guest",
@@ -142,8 +144,21 @@ def bind_workspace():
 
 
 def cloud_allowed():
+    """仅 OIDC 使用原向量库。登录码的保存、恢复走单独的文库接口。"""
     identity = _identity()
-    return identity[1] != "guest" and st.session_state.get("_bound_workspace", identity) == identity
+    return (
+        identity[1] not in ("guest", "personal")
+        and st.session_state.get("_bound_workspace", identity) == identity
+    )
+
+
+def personal_active():
+    session = st.session_state.get("_personal_session")
+    return bool(
+        session
+        and _user() is None
+        and st.session_state.get("_bound_workspace") == (session.workspace, "personal")
+    )
 
 
 def legacy_owner():
