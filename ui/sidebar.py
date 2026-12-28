@@ -5,7 +5,7 @@ import tempfile
 
 import streamlit as st
 
-from services.access import cloud_allowed, legacy_owner
+from services.access import auth0_issuer, cloud_allowed, legacy_owner
 from services.config import get_secret, PINECONE_API_KEY
 from services.context import drop_topic_chat_history
 from services.digests import delete_digests_for_topic
@@ -41,6 +41,45 @@ def _clear_local_topic_caches(topic_name):
                 cache.pop(k, None)
 
 
+def _render_account(cloud):
+    """登录在身份提供方完成。这里只展示当前会话实际可用的保存方式。"""
+    auth0 = bool(auth0_issuer())
+    logged_in = getattr(getattr(st, "user", None), "is_logged_in", False) is True
+    if logged_in:
+        if hasattr(st, "logout"):
+            st.button("退出登录", on_click=st.logout, help="退出前请确认笔记已同步或导出。")
+        if not cloud_allowed():
+            if (
+                auth0
+                and str(getattr(st.user, "sub", "")).startswith("auth0|")
+                and getattr(st.user, "email_verified", False) is not True
+            ):
+                st.warning("请查收验证邮件。验证完成后，退出并重新登录才能使用个人文库。")
+            else:
+                st.warning("登录已过期或身份无法确认，请退出后重新登录。")
+        elif not cloud:
+            st.warning("已登录，本站尚未配置云端存储。请在离开前导出记录。")
+    elif get_secret("auth", {}) and hasattr(st, "login"):
+        if st.button(
+            "登录 / 注册" if auth0 else "登录个人工作区",
+            help="登录会开启新会话。请先导出临时记录。",
+            type="primary",
+            use_container_width=True,
+        ):
+            st.login()
+        if auth0:
+            st.caption("使用邮箱注册或登录，也可选择 GitHub。不同登录方式的文库相互独立。")
+
+    if cloud:
+        if auth0 and legacy_owner():
+            st.success("GitHub 登录成功 · 已关联原文库")
+        st.caption("个人工作区 · 论文文本和笔记可同步，PDF 原件仅在本会话保留。")
+    else:
+        st.info(
+            "临时工作区 · 可上传 PDF、对比和保存笔记。刷新或登录前请先导出，资料不会同步到云端。"
+        )
+
+
 def render_sidebar(user_api_key, ss_api_key):
     cloud = bool(PINECONE_API_KEY) and cloud_allowed()
     with st.sidebar:
@@ -56,17 +95,7 @@ def render_sidebar(user_api_key, ss_api_key):
             """,
             unsafe_allow_html=True,
         )
-        if get_secret("auth", {}) and hasattr(st, "login"):
-            if getattr(st.user, "is_logged_in", False):
-                st.button("退出登录", on_click=st.logout)
-            elif st.button("登录个人工作区", help="登录会开启新会话，请先导出当前资料。"):
-                st.login()
-        if cloud:
-            st.caption("个人工作区 · 论文文本和笔记可同步，PDF 原件仅在本会话保留。")
-        else:
-            st.info(
-                "临时工作区 · 可上传 PDF、对比和保存笔记。刷新或登录前请先导出，资料不会同步到云端。"
-            )
+        _render_account(cloud)
         if not ss_api_key:
             st.caption("⚠️ 未配置 SS_API_KEY，引用数与关联图谱可能受限流影响")
 

@@ -10,7 +10,13 @@ from .access import cloud_allowed
 from .config import PINECONE_API_KEY
 from .embeddings import get_embeddings_model
 from .log import get_logger
-from .vectorstore import _pinecone_index, _vector_id, get_workspace_id, make_namespace
+from .vectorstore import (
+    _pinecone_index,
+    _vector_id,
+    get_workspace_id,
+    make_namespace,
+    paper_namespace_prefix,
+)
 
 logger = get_logger("topics")
 
@@ -181,10 +187,14 @@ def discover_topics_from_cloud():
         if namespaces is None and isinstance(stats, dict):
             namespaces = stats.get("namespaces")
 
+        prefix = paper_namespace_prefix(get_workspace_id())
         found = set()
         for ns in namespaces or {}:
             name = ns if isinstance(ns, str) else getattr(ns, "name", "")
-            if not name or name.startswith(("notes-", "topics-", "manifests-", "digests-")):
+            if not name or not name.startswith(prefix):
+                continue
+            suffix = name[len(prefix) :]
+            if len(suffix) != 40 or any(c not in "0123456789abcdef" for c in suffix):
                 continue
             ids = _sample_namespace_ids(idx, name)
             if not ids:

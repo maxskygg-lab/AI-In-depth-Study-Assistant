@@ -197,7 +197,8 @@ pyflakes app.py services ui tests
 | `PINECONE_INDEX_NAME` | 否 | 索引名，默认 `arxiv-papers` |
 | `SS_API_KEY` | 否 | Semantic Scholar 引用数据，缺失时降级 |
 | `WORKSPACE_ID` | 否 | 固定的工作区标识，单独填写不能启用云端同步 |
-| `LEGACY_WORKSPACE_OWNER` | 否 | 由管理员明确指定一位有权访问原匿名资料的已验证账号 |
+| `LEGACY_GITHUB_USER_ID` | 否 | Auth0 模式下原文库所有者的 GitHub 数字 ID |
+| `LEGACY_WORKSPACE_OWNER` | 否 | 旧版非 Auth0 登录使用的已验证邮箱，Auth0 模式下忽略 |
 | `LOG_LEVEL` | 否 | 日志级别，默认 `INFO` |
 
 > `WORKSPACE_ID` 决定 namespace 前缀，**一旦启用就不要随意更改**，否则已入库数据会「找不到」。
@@ -209,13 +210,13 @@ pyflakes app.py services ui tests
 
 默认访客在独立的临时会话中工作，PDF 在服务器内存解析。可检索、阅读、筛选、摘录和导出。访客问答使用按论文分配的关键词检索与代表片段，临时资料不读写 Pinecone。刷新、断开会话或登录前请导出记录。模型功能仍会把本次请求所需的文字发送给 DeepSeek。
 
-需要跨会话保存时，请按 [Streamlit 的 OIDC 指南](https://docs.streamlit.io/develop/concepts/connections/authentication) 配置单一身份提供方及 `[auth]`，包括应用地址加 `/oauth2callback` 的回调地址、cookie_secret、client_id、client_secret 和 server_metadata_url。安装项目依赖后使用侧栏登录。需要登录状态、有效且已验证的邮箱声明，以及已配置的 Pinecone。仅登录 Community Cloud 管理后台无法代替应用内登录。
+需要跨设备保存时，按[邮箱注册、GitHub 登录与旧文库配置](docs/login.md)启用 Auth0 和 Pinecone。侧栏「登录 / 注册」打开托管登录页。邮箱用户验证邮箱后重新登录，GitHub 用户直接选择 GitHub。两种方式即使邮箱相同也会打开独立文库。PDF 原件仅在本次会话内保留。
 
-原匿名资料会留在原索引中。管理员确认资料归属后，可将 `LEGACY_WORKSPACE_OWNER` 在 Secrets 顶层（放在 `[auth]` 之前）设为持有者已验证的邮箱，并保持 `WORKSPACE_ID` 原值不变。该账号将使用原匿名空间，其他账号仍按邮箱隔离。该设置不会合并两个空间，也不会删除记录。若此前有多位访客使用公共空间，请先核实授权范围。未配置归属时，已登录用户使用各自的个人空间。
+原匿名资料留在原索引中。管理员确认归属后，在 Secrets 顶层填写 `LEGACY_GITHUB_USER_ID`，保持 `WORKSPACE_ID` 和索引不变。只有该 GitHub 身份使用旧文库。登录 Streamlit 管理后台不会自动登录应用。以前使用其他单一 OIDC 服务的站点仍可沿用原邮箱工作区，切换前请先导出个人资料，登录方式之间不会自动合并数据。
 
 ## 常见维护操作
 
-- **登录后恢复已同步的论文**。确认邮箱及工作区标识正确，再点侧栏「从云端恢复本主题」。
+- **登录后恢复已同步的论文**。确认登录方式、账号和工作区标识正确，再点侧栏「从云端恢复本主题」。
 - **新建的主题刷新后不见了**：点「🔎 从云端发现已有主题」；同时确认侧边栏「☁️ 主题同步」是否提示失败
 - **资料体检显示「总页数需重新上传确认」**：该论文在页级清单功能上线前入库，只有切片没有清单，重新上传即可获得精确页数
 - **回答提示资料不足**：先看「资料体检」确认是否存在空页或低质量页；扫描版 PDF 不做 OCR

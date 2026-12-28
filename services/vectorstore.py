@@ -14,8 +14,15 @@ from .log import get_logger
 logger = get_logger("vectorstore")
 
 
+def paper_namespace_prefix(workspace):
+    # 新个人库在读取论文元数据前就能按工作区过滤。旧库保留原有名称。
+    return f"{workspace}-" if workspace.startswith("oidc-") else ""
+
+
 def make_namespace(topic_name):
-    return hashlib.sha1(f"{get_workspace_id()}:{topic_name}".encode("utf-8")).hexdigest()
+    workspace = get_workspace_id()
+    digest = hashlib.sha1(f"{workspace}:{topic_name}".encode("utf-8")).hexdigest()
+    return paper_namespace_prefix(workspace) + digest
 
 
 def get_vectorstore(namespace):
